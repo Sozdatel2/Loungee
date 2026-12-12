@@ -53,6 +53,7 @@ class FatesGame:
         if card is None:
             return False
 
+        # Проверку на соответствие ряда убрали - можно класть куда угодно
         self.hands[player_id].remove(card)
         self.boards[player_id][row].append(card)
 
@@ -90,6 +91,7 @@ class RowSelect(nextcord.ui.Select):
         self.player = player
         self.card_id = card_id
 
+        # Возвращаем все 3 варианта ряда
         options = [
             nextcord.SelectOption(label="Прошлое", value="past", emoji="⏳"),
             nextcord.SelectOption(label="Настоящее", value="present", emoji="⚔️"),
@@ -143,7 +145,7 @@ class CardSelect(nextcord.ui.Select):
             nextcord.SelectOption(
                 label=f"{card['name']} ({card['power']})",
                 value=card["id"],
-                description=f"Сила карты: {card['power']}"
+                description=f"Ряд карты: {card['row']}"
             )
             for card in hand
         ]
@@ -173,6 +175,7 @@ class CardSelect(nextcord.ui.Select):
             await interaction.response.edit_message(content="❌ Эта карта больше недоступна.", view=None)
             return
 
+        # Убрали передачу card_row, так как ряд теперь выбирается свободно
         row_view = RowSelectView(self.parent.cog, game, self.player, card_id)
 
         await interaction.response.edit_message(content="🎴 Теперь выберите, куда отправить карту:", view=row_view)
@@ -239,7 +242,7 @@ class TurnView(nextcord.ui.View):
         label="Сделать ход",
         emoji="🎴",
         style=nextcord.ButtonStyle.primary,
-        custom_id="make_move_btn" # Добавил для стабильности
+        custom_id="make_move_btn"
     )
     async def make_move(self, button: nextcord.ui.Button, interaction: nextcord.Interaction):
         player = interaction.user.id
@@ -314,10 +317,12 @@ class DeckOfFates(commands.Cog):
 
             score = game.calculate_score(player)
 
+            # Исправлены упоминания: теперь они рендерятся корректно в value
             embed.add_field(
-                name=f"👤 Игрок {i}: <@{player}>",
+                name=f"👤 Игрок {i}",
                 value=(
-                    "\n".join(lines)
+                    f"<@{player}>\n"
+                    + "\n".join(lines)
                     + f"\n\n**Очки:** `{score}`"
                     + f"\n**Карт в руке:** `{len(game.hands[player])}`"
                 ),
@@ -349,7 +354,7 @@ class DeckOfFates(commands.Cog):
                 view=TurnView(self, game)
             )
         except nextcord.NotFound:
-            # Если сообщение было удалено, очищаем память
+            # Если сообщение удалили - чистим память
             self.end_game_cleanup(game)
 
     def end_game_cleanup(self, game):
@@ -404,7 +409,7 @@ class DeckOfFates(commands.Cog):
             await interaction.response.send_message("Нельзя играть с самим собой или ботом, сэр.", ephemeral=True)
             return
 
-        # Принудительно сносим старые игры, если они зависли
+        # Сносим старые зависшие игры, если они есть
         if p1 in self.games:
             del self.games[p1]
         if p2 in self.games:
