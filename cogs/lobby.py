@@ -49,7 +49,7 @@ class Lobby(commands.Cog):
             description=(
                 "*Good Games Only.*\n\n"
                 "Ваш вечерний распорядитель для настолок.\n"
-                "Мафия Lite и Full — присаживайтесь, господа.\n"
+                "Мафия Lite и Full, Колода Судьбы и слоты. Присаживайтесь, господа.\n"
                 "Бункер и Своя игра пока доступны только как заготовки лобби."
             ),
             guild_name=guild_name,
@@ -91,7 +91,7 @@ class Lobby(commands.Cog):
         sections = {
             "general": ("🎩 Общие", "`/lounge` — о боте и приглашение.\n`/help [категория]` — справка.\n`/ping` — задержка соединения."),
             "games": ("🎲 Игры", "`/game-start` — создать лобби.\n`/game-cancel` — отменить лобби или Мафию.\n"
-                      "`/transfer-host` — передать ведение.\n`/active` — активные столы.\n`/rules [режим]` — правила Мафии."),
+                      "`/transfer-host` — передать ведение.\n`/active` — активные столы.\n`/rules [режим]` — правила игр.\n`/slots [ставка]` — казино.\n`/deck-start @игрок` — дуэль.\n`/deck-reset` — сброс DoF администратором сервера."),
             "profile": ("👤 Профиль", "`/profile [игрок]` — статистика, процент побед и фишки.\n`/top` — рейтинг сервера."),
             "support": ("💬 Поддержка", "`/support` — обратиться в поддержку и сообщить об ошибке."),
         }
@@ -109,12 +109,25 @@ class Lobby(commands.Cog):
             embed.add_field(name="🛠 Разработчик", value="`L.help developer` — закрытая справка создателя.", inline=False)
         await interaction.response.send_message(embed=embed)
 
-    @nextcord.slash_command(name="rules", description="Правила, роли и награды Мафии")
+    @nextcord.slash_command(name="rules", description="Правила игр Lounge")
     async def rules(self, interaction: Interaction,
                     mode: str = nextcord.SlashOption(name="режим", required=False, default="all",
-                        choices={"Все режимы": "all", "Мафия Lite": "lite", "Мафия Full": "full"})):
+                        choices={"Все режимы": "all", "Мафия Lite": "lite", "Мафия Full": "full", "Колода Судьбы": "deck", "Слоты": "slots"})):
         guild_name = interaction.guild.name if interaction.guild else "Lounge"
         embed = base_embed(title="🎭 Правила Мафии", guild_name=guild_name)
+        if mode in ("all", "deck", "slots"):
+            embed.title = "🎩 Правила Lounge"
+            if mode != "slots":
+                embed.add_field(name="🎴 Колода Судьбы", inline=False, value=(
+                    "По 5 карт. Прошлое — максимум, Настоящее — сумма, Будущее — среднее вниз. "
+                    "Побеждает набравший больше очков. На ответ 60 с, на ход 90 с. "
+                    "Два пропуска подряд одним игроком — поражение."))
+            if mode != "deck":
+                embed.add_field(name="🎰 Слоты", inline=False, value=(
+                    "Ставка 1–1 000, по умолчанию 10. Соседняя пара ×2, тройка ×8, иначе 0. "
+                    "Выплата включает ставку. RTP 96%. Пауза 5 с."))
+            if mode != "all":
+                return await interaction.response.send_message(embed=embed)
         embed.add_field(
             name="🎭 Режимы и роли",
             value=(

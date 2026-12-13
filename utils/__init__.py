@@ -1,4 +1,4 @@
-VERSION = "0.1.3 Beta"
+from config import VERSION
 CHIPS_WIN = 15
 CHIPS_LOSE = 3
 

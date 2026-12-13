@@ -6,7 +6,8 @@ DARK_RED = 0x8B0000
 GREEN = 0x2ECC71
 BLUE = 0x3498DB
 PURPLE = 0x9B59B6
-ORANGE = 0xE67E22
+ORANGE = 0xF39C12
+RED = 0xE74C3C
 GREY = 0x95A5A6
 
 
@@ -67,7 +68,7 @@ def lobby_embed(
 
 
 def error_embed(text: str, guild_name: str = "Lounge") -> nextcord.Embed:
-    return base_embed(title="❌ Ошибка", description=text, color=DARK_RED, guild_name=guild_name)
+    return base_embed(title="❌ Ошибка", description=text, color=RED, guild_name=guild_name)
 
 
 def success_embed(text: str, guild_name: str = "Lounge") -> nextcord.Embed:

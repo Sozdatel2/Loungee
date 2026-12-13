@@ -1,107 +1,64 @@
-import random
+import secrets
+import logging
+import sqlite3
+
 import nextcord
 from nextcord.ext import commands
-from nextcord import SlashOption
-from database import db
+
+from config import MIN_BET, MAX_BET, SLOT_SECONDS
+from utils.cooldowns import UserCooldown
+from utils.economy import SYMBOLS, payout, settle
+from utils.embeds import GOLD, footer_text
+
+
+class Repeat(nextcord.ui.View):
+    def __init__(self, casino, player, bet):
+        super().__init__(timeout=120)
+        self.casino, self.player, self.bet = casino, player, bet
+        self.children[0].label = f"Повторить за {bet} фишек"
+
+    @nextcord.ui.button(label="Повторить", style=nextcord.ButtonStyle.primary)
+    async def repeat(self, button, interaction):
+        if interaction.user.id != self.player:
+            return await interaction.response.send_message("Используйте /slots, сэр.", ephemeral=True)
+        await self.casino.spin(interaction, self.bet)
+
 
 class Casino(commands.Cog):
-    def __init__(self, bot: commands.Bot):
+    def __init__(self, bot):
         self.bot = bot
-        self.GOLD = 0xC5A028
-        self.SYMBOLS = ["🍒", "🍋", "🔔", "💎", "7️⃣"]
+        self.cooldown = UserCooldown(SLOT_SECONDS)
 
     @nextcord.slash_command(name="slots", description="Крутить барабаны (Слоты)")
-    async def slots(
-        self,
-        interaction: nextcord.Interaction,
-        bet: int = SlashOption(
-            description="Сколько фишек поставить", default=10, min_value=1
-        )
-    ):
-        guild_id = interaction.guild_id
-        user_id = interaction.user.id
+    async def slots(self, interaction: nextcord.Interaction,
+                    bet: int = nextcord.SlashOption(description="Ставка в фишках", default=10,
+                                                   min_value=MIN_BET, max_value=MAX_BET)):
+        await self.spin(interaction, bet)
 
-        player = await db.get_player(guild_id, user_id)
-
-        if player is None:
-            embed = nextcord.Embed(
-                title="♠ Казино джентльменов",
-                description="Прошу прощения, сэр, но вы пока не зарегистрированы за нашим столом.",
-                color=self.GOLD
-            )
-            await interaction.response.send_message(embed=embed, ephemeral=True)
+    async def spin(self, interaction, bet):
+        if not interaction.guild_id:
+            return await interaction.response.send_message("Игра доступна на сервере.", ephemeral=True)
+        if not await self.cooldown.allow(interaction, "slots"):
             return
+        reels = [secrets.choice(SYMBOLS) for _ in range(3)]
+        player = interaction.user.id
+        event = getattr(interaction, "id", None) or interaction.message.id
+        await interaction.response.defer()
+        try:
+            balance = await settle(interaction.guild_id, player, bet, reels, event)
+        except ValueError as exc:
+            return await interaction.followup.send(str(exc), ephemeral=True)
+        except sqlite3.Error:
+            logging.exception("Ошибка расчёта ставки %s", event)
+            return await interaction.followup.send("Расчёт не подтверждён. Проверьте /profile.", ephemeral=True)
+        gross = bet * payout(reels)
+        embed = nextcord.Embed(title="🎰 Джентльменское казино", color=GOLD,
+            description=f"<@{player}> • {' | '.join(reels)}\nСтавка **{bet}** · Выплата **{gross}**")
+        embed.add_field(name="Итог", value=f"{gross - bet:+} фишек")
+        embed.add_field(name="Баланс", value=str(balance))
+        embed.set_footer(text=footer_text())
+        await interaction.followup.send(embed=embed, view=Repeat(self, player, bet))
 
-        username, games_played, games_won, chips = player
 
-        if chips < bet:
-            await interaction.response.send_message(
-                "🎩 Недостаточно фишек, сэр. Фортуна требует вложений.", ephemeral=True
-            )
-            return
-
-        reels = [random.choice(self.SYMBOLS) for _ in range(3)]
-
-        if reels[0] == reels[1] == reels[2]:
-            multiplier = 10
-            result_title = "🏆 ДЖЕКПОТ! Фортуна улыбнулась вам!"
-            result_description = "Три одинаковых символа! Изумительный ход, сэр."
-            won = True
-        elif reels[0] == reels[1] or reels[1] == reels[2] or reels[0] == reels[2]:
-            multiplier = 2
-            result_title = "🥂 Изящная победа!"
-            result_description = "Два совпадения! Дом снимает шляпу перед вами."
-            won = True
-        else:
-            multiplier = 0
-            result_title = "🎩 Дом выигрывает"
-            result_description = "Совпадений нет. Фортуна сегодня не в вашу пользу."
-            won = False
-
-        if won:
-            winnings = bet * multiplier
-            await db.add_chips(guild_id, user_id, winnings)
-            net_result = winnings
-        else:
-            winnings = 0
-            await db.add_chips(guild_id, user_id, -bet)
-            net_result = -bet
-
-        new_balance = chips + net_result
-
-        slot_display = (
-            f"╔══════════════════════╗\n"
-            f"     [ {' | '.join(reels)} ]\n"
-            f"╚══════════════════════╝"
-        )
-
-        embed = nextcord.Embed(
-            title="♠ Джентельменское казино ♠",
-            description=(
-                "```ansi\n"
-                "\u001b[33m"
-                "      ✦ КОРОЛЕВСКИЙ СЛОТ ✦\n"
-                "\u001b[0m"
-                "```\n"
-                f"**{interaction.user.mention}**, ваши барабаны остановились...\n\n"
-                f"```{slot_display}```\n"
-                f"**{result_title}**\n"
-                f"{result_description}"
-            ),
-            color=self.GOLD
-        )
-
-        embed.add_field(name="🎲 Ваша ставка", value=f"`{bet:,}` фишек", inline=True)
-        embed.add_field(name="💰 Множитель", value=f"`{multiplier}x`", inline=True)
-        embed.add_field(
-            name="😎 Ваш выигрыш",
-            value=(f"`+{winnings:,}` фишек" if won else f"`-{bet:,}` фишек"),
-            inline=True
-        )
-        embed.add_field(name="💳 Ваш баланс", value=f"**{new_balance:,}** фишек", inline=False)
-
-        embed.set_footer(text="Lounge Casino • Фортуна любит смелых.")
-        await interaction.response.send_message(embed=embed)
-
-def setup(bot: commands.Bot):
+def setup(bot):
     bot.add_cog(Casino(bot))

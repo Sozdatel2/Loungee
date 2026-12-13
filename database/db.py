@@ -1,3 +1,4 @@
+from database.migrations import migrate
 import aiosqlite
 import os
 
@@ -40,6 +41,7 @@ async def init_db():
         if "game_id" not in columns:
             await db.execute("ALTER TABLE games ADD COLUMN game_id TEXT")
         await db.execute("CREATE UNIQUE INDEX IF NOT EXISTS games_game_id ON games(game_id)")
+        await migrate(db, columns)
         await db.commit()
 
 async def get_db():
@@ -96,6 +98,7 @@ async def add_game_result(
             """,
             (won_inc, chips_delta, guild_id, user_id),
         )
+        await log_delta(db, guild_id, user_id, chips_delta, "game", won=won)
         await db.commit()
     finally:
         await db.close()
@@ -143,7 +146,7 @@ async def get_top_players(guild_id: int, limit: int = 10):
 async def record_game_result(
     *, game_id: str, guild_id: int, game_type: str, channel_id: int,
     host_id: int, players_json: str, winner_id: int | None, duration_sec: int,
-    rewards: list[tuple[int, bool, int]],
+    rewards: list[tuple[int, bool, int]], winning_side: str | None = None,
 ) -> bool:
     """Commit history and every award once; return False for an already saved game."""
     if not game_id or not rewards or len({uid for uid, _, _ in rewards}) != len(rewards):
@@ -163,6 +166,7 @@ async def record_game_result(
         if cursor.rowcount == 0:
             await db.commit()
             return False
+        await db.execute("UPDATE games SET winning_side=? WHERE game_id=?", (winning_side, game_id))
         for user_id, won, chips_delta in rewards:
             cursor = await db.execute(
                 """UPDATE players SET games_played = games_played + 1,
@@ -172,6 +176,7 @@ async def record_game_result(
             )
             if cursor.rowcount != 1:
                 raise ValueError(f"Missing player {user_id} in guild {guild_id}")
+            await log_delta(db, guild_id, user_id, chips_delta, game_type, game_id, won)
         await db.commit()
         return True
     except BaseException:
@@ -180,25 +185,28 @@ async def record_game_result(
     finally:
         await db.close()
 
-async def add_chips(guild_id: int, user_id: int, amount: int) -> bool:
-    """Добавляет (или отнимает, если amount < 0) фишки игроку."""
-    if amount == 0:
-        return True
 
-    db = await get_db()
-    try:
+async def log_delta(db, guild_id, user_id, amount, reason, game_id=None, won=None):
+    await db.execute("""INSERT INTO transactions
+        (guild_id,user_id,amount,balance_after,reason,game_id,won)
+        SELECT guild_id,user_id,?,chips,?,?,? FROM players WHERE guild_id=? AND user_id=?""",
+        (amount, reason, game_id, won, guild_id, user_id))
+
+
+async def change_balance(guild_id, user_id, amount, *, required=0, reason="adjustment", game_id=None):
+    async with aiosqlite.connect(DB_PATH, timeout=10) as db:
         await db.execute("BEGIN IMMEDIATE")
-        cursor = await db.execute(
-            "UPDATE players SET chips = chips + ? WHERE guild_id = ? AND user_id = ?",
-            (amount, guild_id, user_id),
-        )
-        if cursor.rowcount != 1:
-            raise ValueError(f"Игрок {user_id} не найден на сервере {guild_id}")
-
+        async with db.execute("""UPDATE players SET chips=chips+?
+                WHERE guild_id=? AND user_id=? AND chips>=? RETURNING chips""",
+                (amount, guild_id, user_id, max(required, -amount))) as cursor:
+            row = await cursor.fetchone()
+        if row is None:
+            raise ValueError("Проверьте профиль и баланс, сэр. Для ставки нужно достаточно фишек.")
+        await log_delta(db, guild_id, user_id, amount, reason, game_id)
         await db.commit()
-        return True
-    except Exception:
-        await db.rollback()
-        raise
-    finally:
-        await db.close()
+        return row[0]
+
+
+async def add_chips(guild_id: int, user_id: int, amount: int) -> bool:
+    await change_balance(guild_id, user_id, amount)
+    return True

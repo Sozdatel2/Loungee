@@ -1,5 +1,8 @@
 import random
 import asyncio
+import logging
+from config import INVITE_SECONDS, TURN_SECONDS, MAX_MISSES
+from utils.embeds import PURPLE, footer_text
 
 import nextcord
 from nextcord.ext import commands
@@ -85,190 +88,87 @@ class FatesGame:
         return score
 
 
-class RowSelect(nextcord.ui.Select):
-    def __init__(self, parent, player, card_id):
-        self.parent = parent
-        self.player = player
-        self.card_id = card_id
+class Session(FatesGame):
+    def __init__(self, guild, first, second):
+        super().__init__(first, second)
+        self.guild = guild
+        self.lock = asyncio.Lock()
+        self.version = 0
+        self.pending = True
+        self.misses = dict.fromkeys(self.players, 0)
+        self.timer = None
+        self.message = None
+        self.view = None
 
-        # Возвращаем все 3 варианта ряда
-        options = [
-            nextcord.SelectOption(label="Прошлое", value="past", emoji="⏳"),
-            nextcord.SelectOption(label="Настоящее", value="present", emoji="⚔️"),
-            nextcord.SelectOption(label="Будущее", value="future", emoji="🔮")
-        ]
-
-        super().__init__(
-            custom_id=f"row_select_{card_id}_{player}",
-            placeholder="Выберите ряд для карты...",
-            options=options,
-            min_values=1,
-            max_values=1
-        )
-
-    async def callback(self, interaction: nextcord.Interaction):
-        game = self.parent.game
-        player = interaction.user.id
-
-        if player != self.player:
-            await interaction.response.send_message("Это не Ваш ход, сэр.", ephemeral=True)
-            return
-
-        if game.turn != player:
-            await interaction.response.edit_message(content="❌ Время Вашего хода истекло, сэр.", view=None)
-            return
-
-        if not any(card["id"] == self.card_id for card in game.hands[player]):
-            await interaction.response.edit_message(content="❌ Эта карта больше недоступна.", view=None)
-            return
-
-        row = self.values[0]
-        success = game.play_card(player, self.card_id, row)
-
-        if not success:
-            await interaction.response.edit_message(content="❌ Не удалось разыграть эту карту, сэр.", view=None)
-            return
-
-        self.parent.cog.pass_turn(game, player)
-
-        await interaction.response.edit_message(content="✅ Карта успешно разыграна, сэр.", view=None)
-        await self.parent.cog.update_game(game)
+    def other(self, player):
+        return self.players[1] if player == self.players[0] else self.players[0]
 
 
-class CardSelect(nextcord.ui.Select):
-    def __init__(self, parent, player):
-        self.parent = parent
-        self.player = player
-        hand = parent.game.hands[player]
-
-        options = [
-            nextcord.SelectOption(
-                label=f"{card['name']} ({card['power']})",
-                value=card["id"],
-                description=f"Ряд карты: {card['row']}"
-            )
-            for card in hand
-        ]
-
-        super().__init__(
-            custom_id=f"card_select_{player}_{len(hand)}",
-            placeholder="Выберите карту из своей руки...",
-            options=options,
-            min_values=1,
-            max_values=1
-        )
-
-    async def callback(self, interaction: nextcord.Interaction):
-        game = self.parent.game
-
-        if interaction.user.id != self.player:
-            await interaction.response.send_message("Это не Ваша рука, сэр.", ephemeral=True)
-            return
-
-        if game.turn != self.player:
-            await interaction.response.edit_message(content="❌ Сейчас уже не Ваш ход, сэр.", view=None)
-            return
-
-        card_id = self.values[0]
-
-        if not any(card["id"] == card_id for card in game.hands[self.player]):
-            await interaction.response.edit_message(content="❌ Эта карта больше недоступна.", view=None)
-            return
-
-        # Убрали передачу card_row, так как ряд теперь выбирается свободно
-        row_view = RowSelectView(self.parent.cog, game, self.player, card_id)
-
-        await interaction.response.edit_message(content="🎴 Теперь выберите, куда отправить карту:", view=row_view)
-
-
-class PassButton(nextcord.ui.Button):
-    def __init__(self, parent):
-        self.parent = parent
-
-        super().__init__(
-            label="Пас",
-            emoji="⏭️",
-            style=nextcord.ButtonStyle.secondary,
-            custom_id="pass_turn_btn"
-        )
-
-    async def callback(self, interaction: nextcord.Interaction):
-        game = self.parent.game
-        player = interaction.user.id
-
-        if player not in game.players:
-            await interaction.response.send_message("Вы не участвуете в этой партии.", ephemeral=True)
-            return
-
-        if player != game.turn:
-            await interaction.response.send_message("Сейчас не Ваш ход, сэр.", ephemeral=True)
-            return
-
-        self.parent.cog.pass_turn(game, player)
-
-        await interaction.response.edit_message(content="⏭️ Вы пропустили ход, сэр.", view=None)
-        await self.parent.cog.update_game(game)
-
-
-class RowSelectView(nextcord.ui.View):
-    def __init__(self, cog, game, player, card_id):
-        super().__init__(timeout=180)
-        self.cog = cog
-        self.game = game
-        self.player = player
-
-        self.add_item(RowSelect(self, player, card_id))
-        self.add_item(PassButton(self))
-
-
-class CardSelectView(nextcord.ui.View):
-    def __init__(self, cog, game, player):
-        super().__init__(timeout=180)
-        self.cog = cog
-        self.game = game
-        self.player = player
-
-        self.add_item(CardSelect(self, player))
-        self.add_item(PassButton(self))
-
-
-class TurnView(nextcord.ui.View):
+class Menu(nextcord.ui.View):
+    """Each menu belongs to exactly one generation of a session."""
     def __init__(self, cog, game):
-        super().__init__(timeout=None)
-        self.cog = cog
-        self.game = game
+        super().__init__(timeout=TURN_SECONDS + 30)
+        self.cog, self.game, self.version = cog, game, game.version
 
-    @nextcord.ui.button(
-        label="Сделать ход",
-        emoji="🎴",
-        style=nextcord.ButtonStyle.primary,
-        custom_id="make_move_btn"
-    )
-    async def make_move(self, button: nextcord.ui.Button, interaction: nextcord.Interaction):
-        player = interaction.user.id
+    def button(self, label, action, style=nextcord.ButtonStyle.primary):
+        button = nextcord.ui.Button(label=label, style=style)
 
-        if player not in self.game.players:
-            await interaction.response.send_message("Вы не участвуете в этой партии.", ephemeral=True)
-            return
+        async def click(interaction):
+            await self.cog.action(self, interaction, action)
 
-        if player != self.game.turn:
-            await interaction.response.send_message("Сейчас очередь другого игрока, сэр.", ephemeral=True)
-            return
+        button.callback = click
+        self.add_item(button)
 
-        if not self.game.hands[player]:
-            await interaction.response.send_message("У Вас больше нет карт, сэр.", ephemeral=True)
-            return
+    def select(self, options, card=None):
+        selector = nextcord.ui.Select(options=options, placeholder="Выберите карту" if not card else "Выберите ряд")
 
-        menu = CardSelectView(self.cog, self.game, player)
-        await interaction.response.send_message("🎴 Ваш ход, сэр. Выберите карту:", view=menu, ephemeral=True)
+        async def choose(interaction):
+            value = interaction.data["values"][0]
+            if card is None:
+                await self.cog.action(self, interaction, "row", value)
+            else:
+                await self.cog.action(self, interaction, "play", card, value)
+
+        selector.callback = choose
+        self.add_item(selector)
+
+
+class Rematch(nextcord.ui.View):
+    def __init__(self, cog, players):
+        super().__init__(timeout=INVITE_SECONDS)
+        self.cog, self.players = cog, players
+        self.deadline = asyncio.get_running_loop().time() + INVITE_SECONDS
+
+    @nextcord.ui.button(label="Предложить реванш", style=nextcord.ButtonStyle.primary)
+    async def again(self, button, interaction):
+        uid = interaction.user.id
+        if uid not in self.players or asyncio.get_running_loop().time() >= self.deadline:
+            return await interaction.response.send_message("Реванш недоступен.", ephemeral=True)
+        other = next(p for p in self.players if p != uid)
+        await self.cog.invite(interaction, other)
 
 
 class DeckOfFates(commands.Cog):
     def __init__(self, bot):
         self.bot = bot
-        self.GOLD = 0xC5A028
         self.games = {}
-        self.game_locks = {}
+
+    def live(self, game):
+        return self.games.get((game.guild, game.players[0])) is game
+
+    def cleanup(self, game):
+        if game.timer:
+            game.timer.cancel()
+        if game.view:
+            game.view.stop()
+        for player in game.players:
+            key = (game.guild, player)
+            if self.games.get(key) is game:
+                del self.games[key]
+
+    def cog_unload(self):
+        for game in set(self.games.values()):
+            self.cleanup(game)
 
     def pass_turn(self, game, player):
         another_player = (
@@ -291,7 +191,7 @@ class DeckOfFates(commands.Cog):
                 "Добро пожаловать на поле судьбы, господа.\n"
                 "Каждая карта приближает вас к победе."
             ),
-            color=self.GOLD
+            color=PURPLE
         )
 
         row_names = {
@@ -331,117 +231,155 @@ class DeckOfFates(commands.Cog):
 
         embed.add_field(
             name="🎴 Очередь хода",
-            value=f"Сейчас ходит: <@{game.turn}>",
+            value=f"Сейчас ходит <@{game.turn}> · {TURN_SECONDS} сек.",
             inline=False
         )
 
-        embed.set_footer(text="Deck of Fates • Судьба любит смелых")
+        embed.set_footer(text=footer_text())
         return embed
 
-    async def update_game(self, game):
-        message = self.games.get(game.players[0])
+    @nextcord.slash_command(name="deck-start", description="Предложить дуэль в Колоде Судьбы")
+    async def deck_start(self, interaction: nextcord.Interaction,
+                         opponent: nextcord.Member = SlashOption(description="Соперник")):
+        if opponent.bot or opponent.id == interaction.user.id:
+            return await interaction.response.send_message("Выберите другого игрока, сэр.", ephemeral=True)
+        await self.invite(interaction, opponent.id)
 
-        if message is None:
-            return
+    async def invite(self, interaction, opponent):
+        guild, first = interaction.guild_id, interaction.user.id
+        if not guild or any((guild, p) in self.games for p in (first, opponent)):
+            return await interaction.response.send_message("Нужны два свободных игрока на сервере.", ephemeral=True)
+        game = Session(guild, first, opponent)
+        # Only the sender is reserved until the opponent consents.
+        self.games[guild, first] = game
+        async with game.lock:
+            try:
+                game.view = Menu(self, game)
+                game.view.button("Принять", "accept", nextcord.ButtonStyle.success)
+                game.view.button("Отклонить", "decline", nextcord.ButtonStyle.danger)
+                await interaction.response.send_message(
+                    f"🎴 <@{opponent}>, <@{first}> приглашает Вас в DoF. На ответ {INVITE_SECONDS} сек.",
+                    view=game.view, allowed_mentions=nextcord.AllowedMentions(users=[nextcord.Object(id=opponent)]))
+                game.message = await interaction.original_message()
+                # Bot-authenticated edits also work after the interaction token expires.
+                if isinstance(game.message, nextcord.InteractionMessage):
+                    game.message = interaction.channel.get_partial_message(game.message.id)
+                self.arm(game, INVITE_SECONDS)
+            except BaseException:
+                self.cleanup(game)
+                raise
 
-        if all(not game.hands[p] for p in game.players):
-            await self.end_game(game, message)
-            return
+    def arm(self, game, delay):
+        if game.timer:
+            game.timer.cancel()
+        loop = asyncio.get_running_loop()
+        game.deadline = loop.time() + delay
+        version = game.version
+        game.timer = loop.call_at(game.deadline, lambda: loop.create_task(self.expire(game, version)))
 
+    async def expire(self, game, version):
+        async with game.lock:
+            if not self.live(game) or game.version != version:
+                return
+            if game.pending:
+                return await self.finish(game, "⌛ Приглашение истекло.")
+            await self.advance(game, missed=True)
+
+    async def finish(self, game, text, rematch=False):
+        self.cleanup(game)
+        view = Rematch(self, game.players) if rematch else None
         try:
-            await message.edit(
-                embed=self.create_embed(game),
-                view=TurnView(self, game)
-            )
-        except nextcord.NotFound:
-            # Если сообщение удалили - чистим память
-            self.end_game_cleanup(game)
+            await game.message.edit(content=text, embed=None, view=view)
+        except nextcord.HTTPException:
+            logging.warning("Не удалось закрыть сообщение DoF", exc_info=True)
 
-    def end_game_cleanup(self, game):
-        for p in game.players:
-            self.games.pop(p, None)
-            self.game_locks.pop(p, None)
+    async def advance(self, game, missed=False):
+        player = game.turn
+        game.misses[player] = game.misses[player] + 1 if missed else 0
+        if game.misses[player] >= MAX_MISSES:
+            return await self.finish(game, f"⌛ Два пропуска. Победил <@{game.other(player)}>!", True)
+        if not any(game.hands.values()):
+            a, b = game.players
+            x, y = game.calculate_score(a), game.calculate_score(b)
+            result = "Ничья!" if x == y else f"Победил <@{a if x > y else b}>!"
+            return await self.finish(game, f"🎴 <@{a}> — {x} · <@{b}> — {y}. {result}", True)
+        self.pass_turn(game, player)
+        await self.render(game)
 
-    async def end_game(self, game, message):
-        p1, p2 = game.players
-        s1 = game.calculate_score(p1)
-        s2 = game.calculate_score(p2)
-
-        if s1 > s2:
-            result = f"🏆 Победитель: <@{p1}>!"
-        elif s2 > s1:
-            result = f"🏆 Победитель: <@{p2}>!"
-        else:
-            result = "🤝 Ничья! Судьба не выбрала фаворита."
-
-        embed = nextcord.Embed(
-            title="👑 Игра завершена",
-            description=(
-                f"{result}\n\n"
-                f"**<@{p1}>:** `{s1}` очков\n"
-                f"**<@{p2}>:** `{s2}` очков\n\n"
-                "Карты раскрыты. Судьба вынесла свой вердикт."
-            ),
-            color=self.GOLD
-        )
-        embed.set_footer(text="Deck of Fates • До следующей встречи, господа.")
-
+    async def render(self, game):
+        game.version += 1
+        game.view.stop()
+        game.view = Menu(self, game)
+        game.view.button("Сделать ход", "hand")
+        game.view.button("Сдаться", "resign", nextcord.ButtonStyle.danger)
         try:
-            await message.edit(embed=embed, view=None)
-        except nextcord.NotFound:
-            pass
+            await game.message.edit(content=None, embed=self.create_embed(game), view=game.view)
+            self.arm(game, TURN_SECONDS)
+        except nextcord.HTTPException:
+            self.cleanup(game)
+            logging.warning("Не удалось обновить стол DoF", exc_info=True)
 
-        self.end_game_cleanup(game)
+    async def action(self, menu, interaction, action, card=None, row=None):
+        game, uid = menu.game, interaction.user.id
+        reply = interaction.response
+        async with game.lock:
+            if (not self.live(game) or menu.version != game.version or
+                    interaction.guild_id != game.guild or uid not in game.players or
+                    asyncio.get_running_loop().time() >= game.deadline):
+                return await reply.send_message("Этот ход недоступен, сэр.", ephemeral=True)
+            if game.pending:
+                if uid != game.players[1] or action not in ("accept", "decline"):
+                    return await reply.send_message("Решение за соперником.", ephemeral=True)
+                await reply.defer()
+                if action == "decline":
+                    return await self.finish(game, "Приглашение отклонено.")
+                if (game.guild, uid) in self.games:
+                    return await self.finish(game, "Игрок уже занят.")
+                self.games[game.guild, uid] = game
+                game.pending = False
+                game.deal_cards()
+                return await self.render(game)
+            if action == "resign":
+                await reply.defer()
+                return await self.finish(game, f"🏳️ <@{uid}> сдаётся. Победил <@{game.other(uid)}>!", True)
+            if uid != game.turn:
+                return await reply.send_message("Сейчас ход соперника.", ephemeral=True)
+            if action == "hand":
+                view = Menu(self, game)
+                view.select([nextcord.SelectOption(label=f"{c['name']} ({c['power']})", value=c["id"])
+                             for c in game.hands[uid]])
+                return await reply.send_message("🎴 Ваша рука, сэр.", view=view, ephemeral=True)
+            if action == "row":
+                view = Menu(self, game)
+                view.select([nextcord.SelectOption(label=name, value=value) for name, value in
+                             (("Прошлое", "past"), ("Настоящее", "present"), ("Будущее", "future"))], card)
+                return await reply.edit_message(content="Выберите ряд.", view=view)
+            if action == "play":
+                await reply.defer()
+                if game.play_card(uid, card, row):
+                    await self.advance(game)
+                    await interaction.edit_original_message(content="Карта разыграна.", view=None)
 
-    @nextcord.slash_command(
-        name="deck-start",
-        description="Начать партию в Колоду Судьбы"
-    )
-    async def deck_start(
-        self,
-        interaction: nextcord.Interaction,
-        opponent: nextcord.Member = SlashOption(description="Игрок, с которым Вы хотите сыграть")
-    ):
-        p1 = interaction.user.id
-        p2 = opponent.id
+    @commands.Cog.listener()
+    async def on_raw_message_delete(self, payload):
+        for game in set(self.games.values()):
+            if game.message and game.message.id == payload.message_id:
+                async with game.lock:
+                    self.cleanup(game)
 
-        if p1 == p2 or opponent.bot:
-            await interaction.response.send_message("Нельзя играть с самим собой или ботом, сэр.", ephemeral=True)
-            return
-
-        # Сносим старые зависшие игры, если они есть
-        if p1 in self.games:
-            del self.games[p1]
-        if p2 in self.games:
-            del self.games[p2]
-
-        game = FatesGame(p1, p2)
-        game.deal_cards()
-
-        self.game_locks[p1] = asyncio.Lock()
-        self.game_locks[p2] = self.game_locks[p1]
-
-        embed = self.create_embed(game)
-
-        await interaction.response.send_message(embed=embed, view=TurnView(self, game))
-
-        message = await interaction.original_message()
-
-        self.games[p1] = message
-        self.games[p2] = message
-
-        await interaction.followup.send(
-            "🎴 Ваш ход, сэр. Выберите карту:",
-            view=CardSelectView(self, game, p1),
-            ephemeral=True
-        )
-
-    @nextcord.slash_command(name="deck-reset", description="Сбросить все зависшие игры (только админы)")
-    @commands.has_permissions(administrator=True)
+    @nextcord.slash_command(name="deck-reset", description="Сбросить партии DoF этого сервера",
+                            default_member_permissions=nextcord.Permissions(administrator=True))
     async def deck_reset(self, interaction: nextcord.Interaction):
-        self.games.clear()
-        self.game_locks.clear()
-        await interaction.response.send_message("✅ Все зависшие партии в памяти бота очищены.", ephemeral=True)
+        guild = interaction.guild_id
+        if not guild or not interaction.user.guild_permissions.administrator:
+            return await interaction.response.send_message("Только для администраторов сервера.", ephemeral=True)
+        await interaction.response.defer(ephemeral=True)
+        for game in set(self.games.values()):
+            if game.guild == guild:
+                async with game.lock:
+                    if self.live(game):
+                        await self.finish(game, "Партия закрыта администратором.")
+        await interaction.followup.send("Столы DoF сервера очищены.", ephemeral=True)
 
 
 def setup(bot):

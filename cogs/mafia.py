@@ -825,6 +825,7 @@ class Mafia(commands.Cog):
         results_saved = True
         try:
             await record_game_result(
+                winning_side=winner,
                 game_id=game.game_id,
                 guild_id=game.guild_id,
                 game_type=f"mafia_{game.mode}",

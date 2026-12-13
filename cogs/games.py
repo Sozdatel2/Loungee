@@ -196,6 +196,12 @@ class Games(commands.Cog):
     def cog_unload(self):
         self._lobby_watcher.cancel()
 
+    @commands.Cog.listener()
+    async def on_raw_message_delete(self, payload):
+        game = game_manager.get(payload.channel_id)
+        if game and game.state == "lobby" and game.message_id == payload.message_id:
+            game_manager.remove(payload.channel_id)
+
     # ─── Фоновый таск: проверяем истёкшие лобби ───────
     @tasks.loop(seconds=CHECK_INTERVAL)
     async def _lobby_watcher(self):
@@ -223,7 +229,7 @@ class Games(commands.Cog):
                 else:
                     await channel.send(embed=lobby_timeout_embed(guild_name))
             except Exception:
-                pass
+                log.exception("Не удалось обновить истёкшее лобби %s", g.channel_id)
 
     @_lobby_watcher.before_loop
     async def _before_watcher(self):
@@ -240,8 +246,8 @@ class Games(commands.Cog):
             choices={
                 "🎭 Мафия Lite (4-6)": "mafia_lite",
                 "🎭 Мафия Full (7-15)": "mafia_full",
-                "🏚️ Бункер (4-16)": "bunker",
-                "🎲 Кастом": "custom",
+                "🏚️ Бункер (4-16) · в разработке": "bunker",
+                "🎲 Кастом · в разработке": "custom",
             },
             required=True,
         ),

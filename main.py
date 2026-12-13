@@ -32,6 +32,8 @@ class Lounge(commands.Bot):
         self.add_check(self._prefix_cooldown)
 
     async def _slash_cooldown(self, interaction):
+        if interaction.application_command.name == "slots":  # shared with repeat buttons inside Casino
+            return True
         return await self.command_cooldown.allow(interaction)
 
     async def _prefix_cooldown(self, ctx):
