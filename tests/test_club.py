@@ -130,9 +130,10 @@ class ClubTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(con.execute("SELECT chips FROM players").fetchone()[0], -30)
 
     async def test_refuse_newer_and_missing_database(self):
-        with patch.object(db, "DB_PATH", self.root / "absent.db"):
+        with (patch.object(migrations, "DEFAULT_PATH", self.root / "absent.db"),
+              patch.object(Path, "cwd", return_value=self.root)):
             with self.assertRaises(FileNotFoundError):
-                migrations.resolve_path(db.DB_PATH, create=False)
+                migrations.resolve_path(None, create=False)
         with closing(sqlite3.connect(self.path)) as con:
             con.execute("PRAGMA user_version=999")
         with self.assertRaises(RuntimeError):
