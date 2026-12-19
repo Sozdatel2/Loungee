@@ -49,7 +49,7 @@ class LobbyCleanupTests(unittest.IsolatedAsyncioTestCase):
         i.guild_id = None
         await Games.game_start.callback(self.command(), i, 'mafia_lite')
         self.assertFalse(game_manager.has_active(2))
-        self.assertTrue(i.response.send_message.call_args.kwargs['ephemeral'])
+        self.assertFalse(i.response.send_message.call_args.kwargs.get('ephemeral', False))
 
     async def test_cancel_command_removes_original_controls(self):
         lobby = game_manager.create('mafia_lite', 1, 2, 1)

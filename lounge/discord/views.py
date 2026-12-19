@@ -170,8 +170,10 @@ class Entrance(nextcord.ui.View):
             for key, label in (("lite", "Мафия Lite"), ("full", "Мафия Full"), ("deck", "Колода Судеб"), ("slots", "Слоты"))])
 
         async def select(click):
-            await self.lobby.show_rules(click, click.data["values"][0], private=True)
+            embed = self.lobby.rules_embed(click.guild, click.data["values"][0])
+            await click.response.edit_message(content=None, embed=embed, view=None)
+            view.stop()
 
         menu.callback = select
         view.add_item(menu)
-        await interaction.response.send_message("Выберите игру", view=view, ephemeral=True)
+        await interaction.response.send_message("Выберите игру", view=view)

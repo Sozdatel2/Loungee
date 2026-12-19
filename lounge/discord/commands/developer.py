@@ -18,14 +18,13 @@ class Developer(commands.Cog):
         self.bot = bot
 
     async def _authorize(self, interaction: Interaction) -> bool:
-        await interaction.response.defer(ephemeral=True)
         try:
             authorized = await self.bot.is_owner(interaction.user)
         except nextcord.HTTPException:
             log.warning("Не удалось проверить владельца приложения")
             authorized = False
         if not authorized:
-            await interaction.followup.send("Эта команда доступна только создателю бота, сэр.", ephemeral=True)
+            await interaction.response.send_message("Эта команда доступна только создателю бота, сэр.")
         return authorized
 
     @commands.command(name="servers", help="Создателю: список серверов бота")

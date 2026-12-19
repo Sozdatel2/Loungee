@@ -70,7 +70,7 @@ class InitializationTests(unittest.IsolatedAsyncioTestCase):
     async def test_commands_blocked_until_initialization_completes(self):
         i = interaction(1)
         self.assertFalse(await main.require_initialization(i))
-        self.assertTrue(i.response.send_message.call_args.kwargs['ephemeral'])
+        self.assertFalse(i.response.send_message.call_args.kwargs.get('ephemeral', False))
         await main.initialize_bot()
         self.assertTrue(await main.require_initialization(interaction(1)))
 

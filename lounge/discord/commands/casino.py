@@ -40,7 +40,7 @@ class Casino(commands.Cog):
 
     async def spin(self, interaction, bet):
         if not interaction.guild_id:
-            return await interaction.response.send_message("Игра доступна на сервере.", ephemeral=True)
+            return await interaction.response.send_message("Игра доступна на сервере.")
         if not await self.cooldown.allow(interaction, "slots"):
             return
         reels = [secrets.choice(SYMBOLS) for _ in range(3)]
@@ -50,10 +50,10 @@ class Casino(commands.Cog):
         try:
             receipt = await settle(interaction.guild_id, player, bet, reels, event)
         except ValueError as exc:
-            return await interaction.followup.send(str(exc), ephemeral=True)
+            return await interaction.followup.send(str(exc))
         except (sqlite3.Error, TimeoutError):
             logging.exception("Ошибка расчёта ставки %s", event)
-            return await interaction.followup.send("Расчёт не подтверждён. Проверьте /profile.", ephemeral=True)
+            return await interaction.followup.send("Расчёт не подтверждён. Проверьте /profile.")
         bet, balance = receipt["bet"], receipt["balance_after"]
         reels = json.loads(receipt["reels"])
         gross = bet * receipt["multiplier"]

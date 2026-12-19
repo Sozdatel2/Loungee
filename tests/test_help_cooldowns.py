@@ -42,7 +42,7 @@ class CooldownTests(unittest.IsolatedAsyncioTestCase):
         for _ in range(5):
             self.assertFalse(await limiter.allow(i))
         i.response.send_message.assert_awaited_once()
-        self.assertTrue(i.response.send_message.call_args.kwargs['ephemeral'])
+        self.assertFalse(i.response.send_message.call_args.kwargs.get('ephemeral', False))
 
     async def test_expired_entries_are_removed(self):
         now = [0.0]
@@ -61,10 +61,29 @@ class HelpTests(unittest.IsolatedAsyncioTestCase):
 
     def request(self):
         i = interaction(1)
-        i.guild = SimpleNamespace(name='test')
+        i.guild = SimpleNamespace(name='test', id=i.guild_id)
+        i.user.display_name = 'Игрок'
         i.response.defer = AsyncMock()
         i.followup = SimpleNamespace(send=AsyncMock())
         return i
+
+    async def test_daily_slash_is_public_on_claim_and_repeat(self):
+        for amount, expected in ((10, '10 фишек'), (0, 'уже забрали')):
+            with self.subTest(amount=amount), patch('lounge.storage.db.claim_daily', return_value=(amount, 1)):
+                i = self.request()
+                await Lobby.daily.callback(self.cog, i)
+                i.response.defer.assert_awaited_once_with()
+                i.followup.send.assert_awaited_once()
+                self.assertIn(expected, i.followup.send.await_args.args[0])
+                self.assertFalse(i.followup.send.await_args.kwargs.get('ephemeral', False))
+
+    async def test_transactions_slash_is_private_from_defer_to_delivery(self):
+        i = self.request()
+        with patch('lounge.storage.db.history', return_value=[]):
+            await Lobby.transactions.callback(self.cog, i)
+        i.response.defer.assert_awaited_once_with(ephemeral=True)
+        i.followup.send.assert_awaited_once()
+        self.assertTrue(i.followup.send.await_args.kwargs['ephemeral'])
 
     async def test_categories_and_aliases(self):
         for category in (None, 'игры', 'GAMES', 'профиль', 'поддержка', 'общие'):
@@ -75,20 +94,21 @@ class HelpTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(all(len(field.value) <= 1024 for field in embed.fields))
             self.assertFalse(any(field.name == '🎭 Режимы и роли' for field in embed.fields))
 
-    async def test_unknown_category_has_private_explanation(self):
+    async def test_unknown_category_has_public_explanation(self):
         i = self.request()
         await Lobby.help_command.callback(self.cog, i, 'missing')
-        self.assertTrue(i.response.send_message.call_args.kwargs['ephemeral'])
+        self.assertFalse(i.response.send_message.call_args.kwargs.get('ephemeral', False))
 
     async def test_developer_category_is_owner_only_and_private(self):
         i = self.request()
         await Lobby.help_command.callback(self.cog, i, 'developer')
-        self.assertIn('только создателю', i.followup.send.call_args.args[0])
+        self.assertIn('только создателю', i.response.send_message.call_args.args[0])
+        self.assertFalse(i.response.send_message.call_args.kwargs.get('ephemeral', False))
         self.bot.is_owner.return_value = True
         i = self.request()
         await Lobby.help_command.callback(self.cog, i, 'разработчик')
-        self.assertIn('L.servers', i.followup.send.call_args.kwargs['embed'].description)
-        self.assertTrue(i.followup.send.call_args.kwargs['ephemeral'])
+        self.assertIn('L.servers', i.response.send_message.call_args.kwargs['embed'].description)
+        self.assertTrue(i.response.send_message.call_args.kwargs['ephemeral'])
 
     async def test_rules_modes_are_separate_from_help(self):
         for mode in ('all', 'lite', 'full'):
@@ -114,6 +134,7 @@ class PrefixCooldownIntegration(unittest.IsolatedAsyncioTestCase):
         i = interaction(self.author.id)
         i.application_command = slash
         self.assertFalse(await self.bot._slash_cooldown(i))
+        self.assertFalse(i.response.send_message.await_args.kwargs.get('ephemeral', False))
         again = await self.context('l.help games')
         with self.assertRaises(commands.CheckFailure):
             await again.command.invoke(again)

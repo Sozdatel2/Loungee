@@ -101,7 +101,7 @@ class InteractionTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(game_manager, "list_active") as lookup:
             await Lobby.active.callback(Lobby(None), i)
         lookup.assert_not_called()
-        self.assertTrue(i.response.send_message.call_args.kwargs["ephemeral"])
+        self.assertFalse(i.response.send_message.call_args.kwargs.get("ephemeral", False))
 
     async def test_revoke_admin_after_prompt(self):
         cog = DeckOfFates(None)
@@ -231,17 +231,18 @@ class InteractionTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(view.is_finished())
         self.assertFalse(game_manager.list_active())
 
-    async def test_entrance_buttons_and_private_rules(self):
+    async def test_entrance_menu_becomes_public_rules(self):
         lobby = Lobby(None)
         i = request(1)
         i.guild = NS(id=1, name="club")
         await Lobby.lounge.callback(lobby, i)
         entrance = i.response.send_message.call_args.kwargs["view"]
         await entrance.rules.callback(i)
+        self.assertFalse(i.response.send_message.call_args.kwargs.get("ephemeral", False))
         menu = i.response.send_message.call_args.kwargs["view"].children[0]
         i.data = {"values": ["full"]}
         await menu.callback(i)
-        args = i.response.send_message.call_args.kwargs
-        self.assertTrue(args["ephemeral"])
+        args = i.response.edit_message.call_args.kwargs
+        self.assertIsNone(args["view"])
         self.assertIn("Full", args["embed"].title)
         self.assertNotIn("file", args)

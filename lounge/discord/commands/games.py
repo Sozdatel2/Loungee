@@ -329,21 +329,13 @@ class Games(commands.Cog):
         ),
     ):
         if interaction.guild_id is None:
-            return await interaction.response.send_message(
-                "Создавайте лобби в текстовом канале сервера, сэр.", ephemeral=True
-            )
+            return await interaction.response.send_message("Создавайте лобби в текстовом канале сервера, сэр.")
         if game_manager.has_active(interaction.channel_id):
-            return await interaction.response.send_message(
-                embed=error_embed("В этом канале уже идёт лобби или игра."),
-                ephemeral=True,
-            )
+            return await interaction.response.send_message(embed=error_embed("В этом канале уже идёт лобби или игра."))
 
         mafia_cog = self.bot.get_cog("Mafia")
         if mafia_cog and mafia_cog.has_active_game(interaction.channel_id):
-            return await interaction.response.send_message(
-                embed=error_embed("В этом канале уже идёт Мафия, сэр."),
-                ephemeral=True,
-            )
+            return await interaction.response.send_message(embed=error_embed("В этом канале уже идёт Мафия, сэр."))
 
         g = game_manager.create(
             game_type=game,
@@ -406,25 +398,17 @@ class Games(commands.Cog):
                 view=confirmation, ephemeral=True)
         if game is None and mafia_game is not None:
             if interaction.user.id != mafia_game.host_id:
-                return await interaction.response.send_message(
-                    embed=error_embed("Только ведущий может отменить."), ephemeral=True
-                )
+                return await interaction.response.send_message(embed=error_embed("Только ведущий может отменить."))
             if await mafia_cog.close_table(mafia_game):
                 return await interaction.response.send_message(
                     embed=success_embed("Мафия отменена. Результаты и фишки не начисляются.")
                 )
         if not game:
-            return await interaction.response.send_message(
-                embed=error_embed("В этом канале нет активной игры."), ephemeral=True
-            )
+            return await interaction.response.send_message(embed=error_embed("В этом канале нет активной игры."))
         if interaction.user.id != game.host_id:
-            return await interaction.response.send_message(
-                embed=error_embed("Только ведущий может отменить."), ephemeral=True
-            )
+            return await interaction.response.send_message(embed=error_embed("Только ведущий может отменить."))
         if game.state == "starting":
-            return await interaction.response.send_message(
-                "Игра уже запускается или идёт", ephemeral=True
-            )
+            return await interaction.response.send_message("Игра уже запускается или идёт")
         game_manager.remove(interaction.channel_id)
         await forget(self.bot, game.game_id)
         await interaction.response.send_message(embed=success_embed("Игра отменена."))
@@ -437,21 +421,21 @@ class Games(commands.Cog):
 
     async def _transfer_host(self, interaction: Interaction, member: nextcord.Member):
         if interaction.guild_id is None:
-            return await interaction.response.send_message("Передавайте ведение в канале сервера, сэр.", ephemeral=True)
+            return await interaction.response.send_message("Передавайте ведение в канале сервера, сэр.")
         lobby = game_manager.get(interaction.channel_id)
         mafia = self.bot.get_cog("Mafia")
         current = lobby or (mafia.get_game(interaction.channel_id) if mafia else None)
         if current is None:
-            return await interaction.response.send_message("В этом канале нет активного лобби или партии, сэр.", ephemeral=True)
+            return await interaction.response.send_message("В этом канале нет активного лобби или партии, сэр.")
         if current.host_id != interaction.user.id:
-            return await interaction.response.send_message("Только ведущий может передать ведение, сэр.", ephemeral=True)
+            return await interaction.response.send_message("Только ведущий может передать ведение, сэр.")
         if ((lobby is not None and (lobby.state == "starting" or lobby.is_expired()))
                 or getattr(current, "phase", None) in ("setup", "ended", "cancelled")):
-            return await interaction.response.send_message("Сейчас передать ведение нельзя. Дождитесь запуска партии, сэр.", ephemeral=True)
+            return await interaction.response.send_message("Сейчас передать ведение нельзя. Дождитесь запуска партии, сэр.")
         if member.bot or member.id not in current.players:
-            return await interaction.response.send_message("Выберите участника этой игры, сэр. Бот не может быть ведущим.", ephemeral=True)
+            return await interaction.response.send_message("Выберите участника этой игры, сэр. Бот не может быть ведущим.")
         if member.id == current.host_id:
-            return await interaction.response.send_message("Вы уже ведущий, сэр.", ephemeral=True)
+            return await interaction.response.send_message("Вы уже ведущий, сэр.")
         current.host_id = member.id
         await interaction.response.send_message(
             embed=success_embed(f"🎩 Новый ведущий — {member.mention}. Приятной партии, господа."),

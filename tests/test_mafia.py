@@ -132,6 +132,7 @@ class MafiaTests(unittest.IsolatedAsyncioTestCase):
         i.guild_id = 1
         i.guild = SimpleNamespace(name="test", id=1, get_member=lambda uid: i.user, get_channel_or_thread=lambda cid: SimpleNamespace(guild=i.guild, permissions_for=lambda member: SimpleNamespace(view_channel=True)))
         await Lobby.active.callback(lobby, i)
+        self.assertTrue(i.response.send_message.await_args.kwargs['ephemeral'])
         embed = i.response.send_message.call_args.kwargs['embed']
         self.assertIn('Мафия Full', embed.description)
         self.assertIn('Ночь', embed.description)

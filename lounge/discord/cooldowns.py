@@ -38,5 +38,5 @@ class UserCooldown:
                 color=ORANGE
             )
             embed.set_footer(text=footer_text())
-            await interaction.response.send_message(embed=embed, ephemeral=True)
+            await interaction.response.send_message(embed=embed)
         return False

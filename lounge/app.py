@@ -7,7 +7,7 @@ from nextcord.ext import commands
 from lounge.services.sessions import clock, interrupted, forget
 from lounge.storage.db import init_db
 from lounge.discord.embeds import footer_text
-from lounge.discord.prefix import register_prefix, PrefixInteraction
+from lounge.discord.prefix import PrefixInteraction, register_prefix, reply_to_command
 from lounge.discord.cooldowns import UserCooldown
 from lounge.discord.views import playable
 
@@ -173,15 +173,13 @@ async def recover():
 @bot.application_command_check
 async def require_initialization(interaction: Interaction):
     if not _initialized or not _recovered or clock.stopped is not None:
-        await interaction.response.send_message(
-            "🎩 Lounge ещё готовится к приёму гостей. Попробуйте чуть позже, сэр.",
-            ephemeral=True,
-        )
+        await interaction.response.send_message("🎩 Lounge ещё готовится к приёму гостей. Попробуйте чуть позже, сэр.")
         return False
     name = getattr(getattr(interaction, "application_command", None), "name", None)
     if name in {"game-start", "deck-start", "slots"} and not playable(interaction.channel):
-        await interaction.response.send_message("Откройте текстовый канал сервера или публичную ветку, "
-                                                "где Lounge может отправлять сообщения и эмбеды.", ephemeral=True)
+        await interaction.response.send_message(
+            "Откройте текстовый канал сервера или публичную ветку, где Lounge может отправлять сообщения и эмбеды."
+        )
         return False
     return True
 
@@ -190,7 +188,7 @@ async def require_initialization(interaction: Interaction):
 async def prefix_ready(ctx):
     if not _initialized or not _recovered or clock.stopped is not None:
         ctx._lounge_response_sent = True
-        await ctx.send("🎩 Lounge ещё готовится к приёму гостей. Попробуйте чуть позже, сэр.")
+        await reply_to_command(ctx, "🎩 Lounge ещё готовится к приёму гостей. Попробуйте чуть позже, сэр.")
         return False
     return True
 
@@ -200,17 +198,16 @@ async def on_command_error(ctx, error):
     if isinstance(error, commands.CommandNotFound):
         return
     if isinstance(error, commands.NotOwner):
-        await ctx.send("Эта команда доступна только создателю бота, сэр.")
+        await reply_to_command(ctx, "Эта команда доступна только создателю бота, сэр.")
     elif isinstance(error, commands.UserInputError):
-        await ctx.send(f"Не удалось разобрать аргументы. Посмотрите L.help, сэр. {str(error)[:300]}",
-                       allowed_mentions=nextcord.AllowedMentions.none())
+        await reply_to_command(ctx, f"Не удалось разобрать аргументы. Посмотрите L.help, сэр. {str(error)[:300]}")
     elif isinstance(error, commands.CheckFailure):
         if not getattr(ctx, "_lounge_response_sent", False):
-            await ctx.send("Эта команда сейчас недоступна или у вас нет прав, сэр.")
+            await reply_to_command(ctx, "Эта команда сейчас недоступна или у вас нет прав, сэр.")
     else:
         original = getattr(error, "original", error)
         log.error("Ошибка команды %s (%s)", ctx.message.id, type(original).__name__)
-        await ctx.send(f"Не удалось выполнить команду, сэр. Код обращения {ctx.message.id}.")
+        await reply_to_command(ctx, f"Не удалось выполнить команду, сэр. Код обращения {ctx.message.id}.")
 
 
 @bot.event
@@ -218,12 +215,12 @@ async def on_application_command_error(interaction, error):
     if isinstance(error, nextcord.ApplicationCheckFailure):
         if not interaction.response.is_done():
             await interaction.response.send_message(
-                "Эта команда сейчас недоступна или у вас нет прав, сэр.", ephemeral=True)
+                "Эта команда сейчас недоступна или у вас нет прав, сэр.")
         return
     original = getattr(error, "original", error)
     log.error("Ошибка команды %s (%s)", interaction.id, type(original).__name__)
     send = interaction.followup.send if interaction.response.is_done() else interaction.response.send_message
-    await send(f"Не удалось выполнить команду, сэр. Код обращения {interaction.id}.", ephemeral=True)
+    await send(f"Не удалось выполнить команду, сэр. Код обращения {interaction.id}.")
 
 
 @bot.event

@@ -21,6 +21,7 @@ def request(uid=1):
     i.author = i.user
     i.author.send = AsyncMock()
     i.channel = SimpleNamespace(id=2)
+    i.message.id, i.message.channel, i.message.guild, i.message._state = 4, i.channel, i.guild, None
     i.send = AsyncMock()
     i.response.defer = AsyncMock()
     i.followup = SimpleNamespace(send=i.author.send)
@@ -41,8 +42,9 @@ class DeveloperTests(unittest.IsolatedAsyncioTestCase):
                 await command.callback(self.cog, i, name=args[0])
             else:
                 await command.callback(self.cog, i, *args)
-            self.assertIn('только создателю', i.followup.send.call_args.args[0])
-            i.send.assert_not_awaited()
+            self.assertIn('только создателю', i.send.call_args.args[0])
+            self.assertEqual(i.send.call_args.kwargs['reference'].message_id, i.message.id)
+            i.author.send.assert_not_awaited()
         self.bot.get_guild.assert_not_called()
 
     async def test_owner_lookup_failure_denies_access(self):
@@ -166,7 +168,7 @@ class TransferTests(unittest.IsolatedAsyncioTestCase):
             i = request()
             await Games._transfer_host(self.cog(), i, member)
             self.assertEqual(g.host_id, 1)
-            self.assertTrue(i.response.send_message.call_args.kwargs['ephemeral'])
+            self.assertFalse(i.response.send_message.call_args.kwargs.get('ephemeral', False))
 
     async def test_transfer_command_uses_shared_handler(self):
         cog = SimpleNamespace(_transfer_host=AsyncMock())
@@ -179,4 +181,4 @@ class TransferTests(unittest.IsolatedAsyncioTestCase):
         with patch.dict('os.environ', {}, clear=True):
             await Lobby.support.callback(Lobby(None), i)
         self.assertIn('https://discord.gg/dArxQ8GV38', i.response.send_message.call_args.kwargs['embed'].description)
-        self.assertTrue(i.response.send_message.call_args.kwargs['ephemeral'])
+        self.assertFalse(i.response.send_message.call_args.kwargs.get('ephemeral', False))

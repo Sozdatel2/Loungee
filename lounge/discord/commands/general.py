@@ -70,22 +70,21 @@ class Lobby(commands.Cog):
         guild_name = interaction.guild.name if interaction.guild else "Lounge"
         if category and selected is None:
             return await interaction.response.send_message(
-                "Категория не найдена, сэр. Доступны: общие, игры, профиль, поддержка, разработчик.", ephemeral=True)
+                "Категория не найдена, сэр. Доступны: общие, игры, профиль, поддержка, разработчик.")
         if selected == "developer":
-            await interaction.response.defer(ephemeral=True)
             try:
                 owner = await self.bot.is_owner(interaction.user)
             except nextcord.HTTPException:
                 owner = False
             if not owner:
-                return await interaction.followup.send("Эта категория доступна только создателю бота, сэр.", ephemeral=True)
+                return await interaction.response.send_message("Эта категория доступна только создателю бота, сэр.")
             embed = base_embed(title="🛠 Справка · Разработчик", description=(
                 "Ответы приходят в ЛС. `L.health`, `L.stats`, `L.sessions` — диагностика.\n\n"
                 "`L.servers [страница]` — серверы бота и их ID.\n"
                 "`L.get-sid Название сервера` — ID по полному названию.\n"
                 "`L.get-inv ID` — существующее приглашение; боту нужны права на просмотр приглашений."),
                 guild_name=guild_name)
-            return await interaction.followup.send(embed=embed, ephemeral=True)
+            return await interaction.response.send_message(embed=embed, ephemeral=True)
         sections = {
             "general": ("🎩 Общие", "`/lounge` — о боте и приглашение.\n`/help [категория]` — справка.\n`/ping` — задержка соединения."),
             "games": ("🎲 Игры", "`/game-start` — создать лобби.\n`/game-cancel` — отменить лобби или Мафию.\n"
@@ -100,7 +99,8 @@ class Lobby(commands.Cog):
             embed = base_embed(title="📖 Справочник Lounge", description=(
                 "Выберите категорию: `L.help игры` или `/help категория:игры`.\n"
                 "Все публичные команды работают через `/`, **L.** и **l.**.\n"
-                "Аргументы префиксных команд указываются после имени команды; приватные ответы приходят в ЛС."),
+                "На `L.daily` и другие открытые команды Lounge отвечает прямо в чате. "
+                "История операций и список доступных столов видны только вам."),
                 guild_name=guild_name)
             for key, (title, text) in sections.items():
                 embed.add_field(name=title, value=f"`L.help {key}`\n{text}", inline=False)
@@ -111,10 +111,12 @@ class Lobby(commands.Cog):
     async def rules(self, interaction: Interaction,
                     mode: str = nextcord.SlashOption(name="режим", required=False, default="all",
                         choices={"Все режимы": "all", "Мафия Lite": "lite", "Мафия Full": "full", "Колода Судеб": "deck", "Слоты": "slots"})):
-        await self.show_rules(interaction, mode)
+        embed = self.rules_embed(interaction.guild, mode)
+        await send_banner(interaction, embed, "Rules.png")
 
-    async def show_rules(self, interaction, mode, private=False):
-        guild_name = interaction.guild.name if interaction.guild else "Lounge"
+    @staticmethod
+    def rules_embed(guild, mode):
+        guild_name = guild.name if guild else "Lounge"
         embed = base_embed(title="🎭 Правила Мафии", guild_name=guild_name)
         if mode in ("all", "deck", "slots"):
             embed.title = "🎩 Правила Lounge"
@@ -128,7 +130,7 @@ class Lobby(commands.Cog):
                     "Ставка 1–1 000, по умолчанию 10. Соседняя пара ×2, тройка ×8, иначе 0. "
                     "Выплата включает ставку. RTP 96%. Пауза 5 с."))
             if mode != "all":
-                return await send_banner(interaction, embed, "Rules.png", ephemeral=private)
+                return embed
         embed.add_field(
             name="🎭 Режимы и роли",
             value=(
@@ -167,7 +169,7 @@ class Lobby(commands.Cog):
             embed.title = "🎭 Правила · Мафия Full"
             first = embed.fields[0]
             embed.set_field_at(0, name=first.name, value=first.value.split("\n", 1)[1], inline=False)
-        await send_banner(interaction, embed, "Rules.png", ephemeral=private)
+        return embed
 
     @nextcord.slash_command(name="support", description="Поддержка Lounge и обратная связь")
     async def support(self, interaction: Interaction):
@@ -180,7 +182,7 @@ class Lobby(commands.Cog):
                          "Токены и личную переписку присылать не нужно, сэр."),
             guild_name=interaction.guild.name if interaction.guild else "Lounge",
         )
-        await interaction.response.send_message(embed=embed, ephemeral=True)
+        await interaction.response.send_message(embed=embed)
 
     @nextcord.slash_command(name="profile", contexts=GUILD, description="Карточка игрока")
     async def profile(
@@ -210,13 +212,13 @@ class Lobby(commands.Cog):
 
     @nextcord.slash_command(name="daily", contexts=GUILD, description="Забрать ежедневную награду клуба")
     async def daily(self, interaction: Interaction):
-        await interaction.response.defer(ephemeral=True)
+        await interaction.response.defer()
         amount, day = await db.claim_daily(interaction.guild_id, interaction.user.id, interaction.user.display_name)
         tomorrow = datetime.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1)
         reward = f"Получено **{amount} фишек** и **5 XP**." if amount else "Сегодня вы уже забрали награду."
         await interaction.followup.send(
             f"🎁 День {day}/7 · {reward}\nСледующая награда <t:{int(tomorrow.timestamp())}:R>. "
-            "Пропуск дня сбрасывает серию.", ephemeral=True)
+            "Пропуск дня сбрасывает серию.")
 
     @nextcord.slash_command(name="transactions", contexts=GUILD, description="Личная история фишек на сервере")
     async def transactions(self, interaction: Interaction):
@@ -258,7 +260,7 @@ class Lobby(commands.Cog):
     @nextcord.slash_command(name="active", contexts=GUILD, description="Активные игры на сервере")
     async def active(self, interaction: Interaction):
         if not interaction.guild_id or not interaction.guild:
-            return await interaction.response.send_message("Откройте список на сервере, сэр.", ephemeral=True)
+            return await interaction.response.send_message("Откройте список на сервере, сэр.")
         view = Tables(interaction.user.id, interaction.guild, self.bot)
         await interaction.response.send_message(embed=await view.render(), view=view, ephemeral=True)
 

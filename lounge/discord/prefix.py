@@ -4,6 +4,15 @@ import nextcord
 from nextcord.ext import commands
 
 
+async def reply_to_command(ctx, content=None, **kwargs):
+    kwargs.setdefault("allowed_mentions", nextcord.AllowedMentions.none())
+    me = getattr(ctx.guild, "me", None)
+    if me is None or ctx.channel.permissions_for(me).read_message_history:
+        kwargs["reference"] = nextcord.MessageReference.from_message(ctx.message, fail_if_not_exists=False)
+        kwargs["mention_author"] = False
+    return await ctx.send(content, **kwargs)
+
+
 class PrefixInteraction:
     def __init__(self, ctx):
         self.context = ctx
@@ -19,28 +28,29 @@ class PrefixInteraction:
         self.followup = self
         self._reply = None
         self._done = False
+        self._deferred_private = False
 
     def is_done(self):
         return self._done
 
-    async def defer(self, **kwargs):
+    async def defer(self, *, ephemeral=False, **kwargs):
         self._done = True
+        self._deferred_private = ephemeral
 
-    async def send_message(self, content=None, *, ephemeral=False, **kwargs):
-        kwargs.setdefault('allowed_mentions', nextcord.AllowedMentions.none())
-        try:
-            if ephemeral:
+    async def send_message(self, content=None, *, ephemeral=None, **kwargs):
+        if ephemeral is None:
+            ephemeral = self._deferred_private
+        if ephemeral:
+            kwargs.setdefault("allowed_mentions", nextcord.AllowedMentions.none())
+            try:
                 message = await self.user.send(content, **kwargs)
-            else:
-                message = await self.context.send(content, **kwargs)
-        except nextcord.Forbidden:
-            if not ephemeral:
-                raise
-            # Never fall back to posting private data in the source channel.
-            self.context._lounge_response_sent = True
-            await self.context.send('Не удалось отправить ответ в ЛС. Разрешите личные сообщения от бота, сэр.',
-                                    allowed_mentions=nextcord.AllowedMentions.none())
-            return None
+            except nextcord.Forbidden:
+                await reply_to_command(
+                    self.context, "Не удалось отправить ответ в ЛС. Разрешите личные сообщения от бота, сэр."
+                )
+                message = None
+        else:
+            message = await reply_to_command(self.context, content, **kwargs)
         self.context._lounge_response_sent = True
         self._reply = message
         self._done = True

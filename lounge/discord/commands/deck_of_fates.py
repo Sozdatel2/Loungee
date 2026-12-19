@@ -123,13 +123,13 @@ class DeckOfFates(commands.Cog):
     async def deck_start(self, interaction: nextcord.Interaction,
                          opponent: nextcord.Member = SlashOption(description="Соперник")):
         if opponent.bot or opponent.id == interaction.user.id:
-            return await interaction.response.send_message("Выберите другого игрока, сэр.", ephemeral=True)
+            return await interaction.response.send_message("Выберите другого игрока, сэр.")
         await self.invite(interaction, opponent.id)
 
     async def invite(self, interaction, opponent):
         guild, first = interaction.guild_id, interaction.user.id
         if clock.stopped is not None or not guild or any((guild, p) in self.games for p in (first, opponent)):
-            return await interaction.response.send_message("Нужны два свободных игрока на сервере.", ephemeral=True)
+            return await interaction.response.send_message("Нужны два свободных игрока на сервере.")
         game = Session(guild, first, opponent)
         game.channel_id = interaction.channel_id
         self.games[guild, first] = game
@@ -329,7 +329,7 @@ class DeckOfFates(commands.Cog):
     async def deck_reset(self, interaction: nextcord.Interaction):
         guild = interaction.guild_id
         if not guild or not interaction.user.guild_permissions.administrator:
-            return await interaction.response.send_message("Только для администраторов сервера.", ephemeral=True)
+            return await interaction.response.send_message("Только для администраторов сервера.")
         selected = {g for g in self.games.values() if g.guild == guild}
 
         async def reset(click):
