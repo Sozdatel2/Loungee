@@ -1,16 +1,8 @@
+import asyncio
 from dataclasses import dataclass, field
 from typing import List, Optional
 import time
 import uuid
-
-
-@dataclass
-class Player:
-    user_id: int
-    username: str
-    games_played: int = 0
-    games_won: int = 0
-    chips: int = 0
 
 
 @dataclass
@@ -20,6 +12,8 @@ class Game:
     channel_id: int
     host_id: int
     players: List[int] = field(default_factory=list)
+    view: object | None = None
+    lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     state: str = "lobby"
     created_at: float = field(default_factory=time.time)
     expires_at: float = 0.0
@@ -43,4 +37,4 @@ class Game:
         self.expires_at = time.time() + seconds
 
     def is_expired(self) -> bool:
-        return time.time() > self.expires_at
+        return bool(self.expires_at and time.time() >= self.expires_at)

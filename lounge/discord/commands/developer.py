@@ -1,10 +1,14 @@
 """Private diagnostics for the application owner (not server administrators)."""
 import logging
+import sqlite3
+import time
+from lounge.storage import db
+from lounge.settings import VERSION
 import nextcord
 from nextcord import Interaction
 from nextcord.ext import commands
-from utils.embeds import base_embed
-from utils.prefix import PrefixInteraction
+from lounge.discord.embeds import base_embed
+from lounge.discord.prefix import PrefixInteraction
 
 log = logging.getLogger(__name__)
 
@@ -93,6 +97,51 @@ class Developer(commands.Cog):
             return await interaction.followup.send(
                 "Действующих приглашений не найдено. Новые ссылки автоматически не создаются, сэр.", ephemeral=True)
         await interaction.followup.send(usable[0].url, ephemeral=True)
+
+    @commands.command(name="health")
+    @commands.is_owner()
+    async def health(self, ctx):
+        i = PrefixInteraction(ctx)
+        if not await self._authorize(i):
+            return
+        try:
+            async with db.connection() as con:
+                await db.one(con, "SELECT 1 FROM players LIMIT 1")
+            status = "доступна"
+        except sqlite3.Error:
+            status = "нет связи"
+        await i.followup.send(f"Lounge {VERSION} · запуск <t:{int(self.bot.started_at)}:R>\n"
+                              f"SQLite — {status} · синхронизация — <t:{int(self.bot.synced_at)}:R>", ephemeral=True)
+
+    @commands.command(name="stats")
+    @commands.is_owner()
+    async def stats(self, ctx):
+        i = PrefixInteraction(ctx)
+        if not await self._authorize(i):
+            return
+        started = time.monotonic()
+        async with db.connection() as con:
+            row = await db.one(con, """SELECT (SELECT count(*) FROM players), (SELECT count(*) FROM games),
+                                (SELECT count(*) FROM sessions)""")
+        await i.followup.send(f"Серверов {len(self.bot.guilds)} · профилей {row[0]} · партий {row[1]} · столов {row[2]}\n"
+                              f"Discord {self.bot.latency * 1000:.0f} мс · SQLite {(time.monotonic()-started)*1000:.0f} мс",
+                              ephemeral=True)
+
+    @commands.command(name="sessions")
+    @commands.is_owner()
+    async def sessions(self, ctx, page: int = 1):
+        i = PrefixInteraction(ctx)
+        if not await self._authorize(i):
+            return
+        async with db.connection() as con:
+            rows = await con.execute_fetchall("""SELECT s.*, g.id IS NOT NULL AS completed
+                FROM sessions s LEFT JOIN games g USING(game_id)
+                ORDER BY s.rowid LIMIT 15 OFFSET ?""", ((max(1, page) - 1) * 15,))
+        lines = []
+        for r in rows:
+            state = "записана" if r["completed"] else "открыта"
+            lines.append(f"{r['game_id']} · {r['kind']} · {state} · {r['channel_id']} · <t:{r['opened_at']}:R>")
+        await i.followup.send("\n".join(lines) or "На этой странице столов нет.", ephemeral=True)
 
 
 def setup(bot: commands.Bot):

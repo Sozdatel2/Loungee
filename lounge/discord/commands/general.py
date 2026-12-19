@@ -1,39 +1,33 @@
+import json
 import os
+from datetime import UTC, datetime, timedelta
+
 import nextcord
 from nextcord import Interaction
 from nextcord.ext import commands
-from database.db import get_player, get_top_players
-from database.manager import game_manager
-from utils.embeds import base_embed
-from utils import VERSION, CHIPS_WIN, CHIPS_LOSE, GAME_NAMES, BOT_INVITE_URL
 
-def generate_progress_bar(win_rate: float, length: int = 10) -> str:
-    START_FILLED = "<:filledstart:1569798743291596810>"
-    MID_FILLED = "<:filledmiddle:1569798739718180985>"
-    END_FILLED = "<:filledend:1569798741383450634>"
-    START_UNFILLED = "<:unfilledstart:1569798738082267176>"
-    MID_UNFILLED = "<:unfilledmiddle:1569798736509534311>"
-    END_UNFILLED = "<:unfilledend:1569798734483820596>"
+from lounge.storage import db
+from lounge.services.economy import level_info
+from lounge.discord.views import GUILD, Entrance, PersonalView, Tables, Transactions
+from lounge.discord.embeds import base_embed, send_banner
+from lounge.settings import VERSION, CHIPS_WIN, CHIPS_LOSE, BOT_INVITE_URL
 
-    filled_count = round((win_rate / 100) * length)
 
-    if filled_count > 0:
-        bar = START_FILLED
-    else:
-        bar = START_UNFILLED
+class Receipt(PersonalView):
+    def __init__(self, owner, guild):
+        super().__init__(owner)
+        self.guild = guild
 
-    for i in range(1, length - 1):
-        if i < filled_count:
-            bar += MID_FILLED
-        else:
-            bar += MID_UNFILLED
+    @nextcord.ui.button(label="Последний чек слотов", emoji="🧾")
+    async def show(self, button, interaction):
+        await interaction.response.defer(ephemeral=True)
+        r = await db.slot_receipt(self.guild, self.owner)
+        text = "Вы пока не играли в слоты после обновления."
+        if r:
+            text = (f"{r['created_at']} UTC · {' | '.join(json.loads(r['reels']))}\n"
+                    f"Ставка {r['bet']} · Выплата {r['bet'] * r['multiplier']} · Баланс {r['balance_after']}")
+        await interaction.followup.send(text, ephemeral=True)
 
-    if filled_count >= length:
-        bar += END_FILLED
-    else:
-        bar += END_UNFILLED
-
-    return bar
 
 class Lobby(commands.Cog):
     """Общее лобби — приветствие, help, инфо, профиль, топ."""
@@ -48,14 +42,18 @@ class Lobby(commands.Cog):
             title=f"🎩 Lounge • {VERSION}",
             description=(
                 "*Good Games Only.*\n\n"
-                "Ваш вечерний распорядитель для настолок.\n"
-                "Мафия Lite и Full, Колода Судьбы и слоты. Присаживайтесь, господа.\n"
-                "Бункер и Своя игра пока доступны только как заготовки лобби."
+                "За каким столом встретимся сегодня, сэр?\n\n"
+                "**Мафия** · 4–15 игроков, роли придут в ЛС.\n"
+                "**Колода Судеб** · дуэль для двоих.\n"
+                "**Слоты** · от 1 фишки. Первая награда в `/daily`.\n"
+                "**Бункер и Своя игра** · сбор участников."
             ),
             guild_name=guild_name,
         )
-        embed.add_field(name="🎩 Пригласить Lounge", value=f"[Добавить бота на сервер]({BOT_INVITE_URL})", inline=False)
-        await interaction.response.send_message(embed=embed)
+        if not interaction.guild:
+            embed.add_field(name="Поиск стола", value="Откройте /active на сервере.")
+        view = Entrance(self, interaction.guild, BOT_INVITE_URL)
+        await send_banner(interaction, embed, "Lounge.png", view=view)
 
     @nextcord.slash_command(name="help", description="Справка по категориям команд Lounge")
     async def help_command(self, interaction: Interaction,
@@ -82,7 +80,7 @@ class Lobby(commands.Cog):
             if not owner:
                 return await interaction.followup.send("Эта категория доступна только создателю бота, сэр.", ephemeral=True)
             embed = base_embed(title="🛠 Справка · Разработчик", description=(
-                "Только префиксные команды; ответы приходят в ЛС.\n\n"
+                "Ответы приходят в ЛС. `L.health`, `L.stats`, `L.sessions` — диагностика.\n\n"
                 "`L.servers [страница]` — серверы бота и их ID.\n"
                 "`L.get-sid Название сервера` — ID по полному названию.\n"
                 "`L.get-inv ID` — существующее приглашение; боту нужны права на просмотр приглашений."),
@@ -92,7 +90,7 @@ class Lobby(commands.Cog):
             "general": ("🎩 Общие", "`/lounge` — о боте и приглашение.\n`/help [категория]` — справка.\n`/ping` — задержка соединения."),
             "games": ("🎲 Игры", "`/game-start` — создать лобби.\n`/game-cancel` — отменить лобби или Мафию.\n"
                       "`/transfer-host` — передать ведение.\n`/active` — активные столы.\n`/rules [режим]` — правила игр.\n`/slots [ставка]` — казино.\n`/deck-start @игрок` — дуэль.\n`/deck-reset` — сброс DoF администратором сервера."),
-            "profile": ("👤 Профиль", "`/profile [игрок]` — статистика, процент побед и фишки.\n`/top` — рейтинг сервера."),
+            "profile": ("👤 Профиль", "`/profile [игрок]` — статистика, процент побед и фишки.\n`/top` — рейтинг сервера.\n`/daily` — награда дня.\n`/transactions` — личная история."),
             "support": ("💬 Поддержка", "`/support` — обратиться в поддержку и сообщить об ошибке."),
         }
         if selected:
@@ -107,18 +105,21 @@ class Lobby(commands.Cog):
             for key, (title, text) in sections.items():
                 embed.add_field(name=title, value=f"`L.help {key}`\n{text}", inline=False)
             embed.add_field(name="🛠 Разработчик", value="`L.help developer` — закрытая справка создателя.", inline=False)
-        await interaction.response.send_message(embed=embed)
+        await send_banner(interaction, embed, "Rules.png")
 
     @nextcord.slash_command(name="rules", description="Правила игр Lounge")
     async def rules(self, interaction: Interaction,
                     mode: str = nextcord.SlashOption(name="режим", required=False, default="all",
-                        choices={"Все режимы": "all", "Мафия Lite": "lite", "Мафия Full": "full", "Колода Судьбы": "deck", "Слоты": "slots"})):
+                        choices={"Все режимы": "all", "Мафия Lite": "lite", "Мафия Full": "full", "Колода Судеб": "deck", "Слоты": "slots"})):
+        await self.show_rules(interaction, mode)
+
+    async def show_rules(self, interaction, mode, private=False):
         guild_name = interaction.guild.name if interaction.guild else "Lounge"
         embed = base_embed(title="🎭 Правила Мафии", guild_name=guild_name)
         if mode in ("all", "deck", "slots"):
             embed.title = "🎩 Правила Lounge"
             if mode != "slots":
-                embed.add_field(name="🎴 Колода Судьбы", inline=False, value=(
+                embed.add_field(name="🎴 Колода Судеб", inline=False, value=(
                     "По 5 карт. Прошлое — максимум, Настоящее — сумма, Будущее — среднее вниз. "
                     "Побеждает набравший больше очков. На ответ 60 с, на ход 90 с. "
                     "Два пропуска подряд одним игроком — поражение."))
@@ -127,7 +128,7 @@ class Lobby(commands.Cog):
                     "Ставка 1–1 000, по умолчанию 10. Соседняя пара ×2, тройка ×8, иначе 0. "
                     "Выплата включает ставку. RTP 96%. Пауза 5 с."))
             if mode != "all":
-                return await interaction.response.send_message(embed=embed)
+                return await send_banner(interaction, embed, "Rules.png", ephemeral=private)
         embed.add_field(
             name="🎭 Режимы и роли",
             value=(
@@ -147,14 +148,14 @@ class Lobby(commands.Cog):
                 "Ночь → обсуждение → тайное голосование. Ведущий может ускорить обсуждение.\n"
                 "Мирные побеждают, когда мафии не осталось. Мафия — когда её живых "
                 "участников не меньше, чем остальных живых игроков.\n"
-                "Голос за себя считается воздержанием; при дневной ничьей казни нет."
+                "Голос за себя считается воздержанием; при ничьей ночью и днём никто не выбывает. Два раунда без действий завершают игру без наград."
             ),
             inline=False,
         )
         embed.add_field(
             name="🪙 Награды за завершённую Мафию",
             value=(f"Победителям — **{CHIPS_WIN} фишек**, проигравшим — **{CHIPS_LOSE}**.\n"
-                   "При отмене награды не начисляются. Профиль и рейтинг отдельные на каждом сервере."),
+                   "За победу +50 XP, при поражении +20 XP. При отмене награды не начисляются. Профиль и рейтинг отдельные на каждом сервере."),
             inline=False,
         )
         if mode == "lite":
@@ -166,7 +167,7 @@ class Lobby(commands.Cog):
             embed.title = "🎭 Правила · Мафия Full"
             first = embed.fields[0]
             embed.set_field_at(0, name=first.name, value=first.value.split("\n", 1)[1], inline=False)
-        await interaction.response.send_message(embed=embed)
+        await send_banner(interaction, embed, "Rules.png", ephemeral=private)
 
     @nextcord.slash_command(name="support", description="Поддержка Lounge и обратная связь")
     async def support(self, interaction: Interaction):
@@ -181,7 +182,7 @@ class Lobby(commands.Cog):
         )
         await interaction.response.send_message(embed=embed, ephemeral=True)
 
-    @nextcord.slash_command(name="profile", description="Карточка игрока")
+    @nextcord.slash_command(name="profile", contexts=GUILD, description="Карточка игрока")
     async def profile(
         self,
         interaction: Interaction,
@@ -189,50 +190,48 @@ class Lobby(commands.Cog):
             name="игрок", description="Чей профиль", required=False
         ),
     ):
+        await interaction.response.defer()
         target = user or interaction.user
-        guild_name = interaction.guild.name if interaction.guild else "Lounge"
-
-        row = await get_player(interaction.guild_id, target.id)
-
-        if row:
-            username, played, won, chips = row
-        else:
-            username, played, won, chips = target.display_name, 0, 0, 0
-
-        embed = base_embed(
-            title=f"🎩 Профиль: {username}",
-            description="Ваша история за игровым столом, сэр.",
-            guild_name=guild_name,
-        )
+        data = await db.profile(interaction.guild_id, target.id)
+        row = dict(data) if data else {}
+        level, title, xp = level_info(row.get("xp", 0))
+        played, won = row.get("games_played", 0), row.get("games_won", 0)
+        rate = f"{won / played:.1%}" if played else "—"
+        embed = base_embed(title=f"🎩 Профиль · {target.display_name}",
+                           description=f"**{title}** · Уровень {level} · {xp}/100 XP",
+                           guild_name=interaction.guild.name)
         embed.set_thumbnail(url=target.display_avatar.url)
-        embed.add_field(name="🎲 Партий", value=f"`{played}`", inline=True)
-        embed.add_field(name="🏆 Побед", value=f"`{won}`", inline=True)
-        embed.add_field(name="🪙 Фишек", value=f"`{chips}`", inline=True)
+        embed.add_field(name="🪙 Фишки", value=str(row.get("chips", 0)))
+        embed.add_field(name="Место в клубе", value=str(row.get("rank", "—")))
+        embed.add_field(name="Мафия", value=f"{won} побед из {played} · {rate}", inline=False)
+        embed.add_field(name="Колода Судеб", value=f"{row.get('wins', 0)} побед из {row.get('duels', 0)}", inline=False)
+        kwargs = {"view": Receipt(target.id, interaction.guild_id)} if target.id == interaction.user.id else {}
+        await interaction.followup.send(embed=embed, **kwargs)
 
-        # --- Блок с прогресс-баром ---
-        if played > 0:
-            rate_num = (won / played) * 100
-            rate_text = f"{rate_num:.1f}%"
-            bar = generate_progress_bar(rate_num)
-            bar_value = f"{bar}\n**{rate_text}**"
-        else:
-            bar_value = "Ни одной партии не сыграно."
+    @nextcord.slash_command(name="daily", contexts=GUILD, description="Забрать ежедневную награду клуба")
+    async def daily(self, interaction: Interaction):
+        await interaction.response.defer(ephemeral=True)
+        amount, day = await db.claim_daily(interaction.guild_id, interaction.user.id, interaction.user.display_name)
+        tomorrow = datetime.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1)
+        reward = f"Получено **{amount} фишек** и **5 XP**." if amount else "Сегодня вы уже забрали награду."
+        await interaction.followup.send(
+            f"🎁 День {day}/7 · {reward}\nСледующая награда <t:{int(tomorrow.timestamp())}:R>. "
+            "Пропуск дня сбрасывает серию.", ephemeral=True)
 
-        embed.add_field(
-            name="📊 Процент побед", 
-            value=bar_value, 
-            inline=False
-        )
-        
-        await interaction.response.send_message(embed=embed)
+    @nextcord.slash_command(name="transactions", contexts=GUILD, description="Личная история фишек на сервере")
+    async def transactions(self, interaction: Interaction):
+        await interaction.response.defer(ephemeral=True)
+        view = Transactions(interaction.user.id, interaction.guild)
+        await interaction.followup.send(embed=await view.render(), ephemeral=True, view=view)
 
-    @nextcord.slash_command(name="top", description="Топ игроков по фишкам")
+    @nextcord.slash_command(name="top", contexts=GUILD, description="Топ игроков по фишкам")
     async def top(self, interaction: Interaction):
         guild_name = interaction.guild.name if interaction.guild else "Lounge"
-        rows = await get_top_players(interaction.guild_id, limit=10)
+        await interaction.response.defer()
+        rows = await db.get_top_players(interaction.guild_id, limit=10)
 
         if not rows:
-            return await interaction.response.send_message(
+            return await interaction.followup.send(
                 embed=base_embed(
                     title="🏆 Топ игроков",
                     description="Пока никто не играл, сэр. Самое время открыть первый стол.",
@@ -245,7 +244,7 @@ class Lobby(commands.Cog):
         for i, (user_id, username, chips, played, won) in enumerate(rows):
             prefix = medals[i] if i < 3 else f"`{i+1}.`"
             lines.append(
-                f"{prefix} **{username}** — 🪙 {chips} "
+                f"{prefix} **{nextcord.utils.escape_markdown(username or str(user_id))[:100]}** — 🪙 {chips} "
                 f"({won}🏆 / {played}🎲)"
             )
 
@@ -254,56 +253,15 @@ class Lobby(commands.Cog):
             description="\n".join(lines),
             guild_name=guild_name,
         )
-        await interaction.response.send_message(embed=embed)
+        await interaction.followup.send(embed=embed)
 
-    @nextcord.slash_command(name="active", description="Активные игры на сервере")
+    @nextcord.slash_command(name="active", contexts=GUILD, description="Активные игры на сервере")
     async def active(self, interaction: Interaction):
-        guild_name = interaction.guild.name if interaction.guild else "Lounge"
-        games = game_manager.list_active(guild_id=interaction.guild_id)
+        if not interaction.guild_id or not interaction.guild:
+            return await interaction.response.send_message("Откройте список на сервере, сэр.", ephemeral=True)
+        view = Tables(interaction.user.id, interaction.guild, self.bot)
+        await interaction.response.send_message(embed=await view.render(), view=view, ephemeral=True)
 
-        mafia = self.bot.get_cog("Mafia")
-        if mafia:
-            games.extend(g for g in mafia.games.values() if g.guild_id == interaction.guild_id)
 
-        if not games:
-            return await interaction.response.send_message(
-                embed=base_embed(
-                    title="🎩 Активные игры",
-                    description="Сейчас за столом пусто. Тишина, сэр.",
-                    guild_name=guild_name,
-                )
-            )
-
-        status_names = {
-            "lobby": "Сбор игроков",
-            "starting": "Запуск игры",
-            "playing": "В игре",
-            "setup": "Подготовка",
-            "night": "Ночь",
-            "day": "Обсуждение",
-            "vote": "Голосование",
-            "resolving": "Итоги ночи",
-            "resolving_vote": "Итоги голосования",
-            "ended": "Завершена",
-            "cancelled": "Отменена",
-        }
-        lines = []
-        for g in games:
-            game_type = getattr(g, "game_type", None) or f"mafia_{g.mode}"
-            state = getattr(g, "state", None) or g.phase
-            game_name = GAME_NAMES.get(game_type, game_type)
-            status = status_names.get(state, state)
-            lines.append(
-                f"• **{game_name}** в <#{g.channel_id}> — "
-                f"{len(g.players)} игрок(ов), ведущий <@{g.host_id}>, статус **{status}**"
-            )
-
-        embed = base_embed(
-            title=f"🎩 Активные игры ({len(games)})",
-            description="\n".join(lines),
-            guild_name=guild_name,
-        )
-        await interaction.response.send_message(embed=embed)
-
-def setup(bot: commands.Bot):
+def setup(bot):
     bot.add_cog(Lobby(bot))

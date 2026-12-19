@@ -3,8 +3,8 @@ import unittest
 from types import SimpleNamespace as NS
 from unittest.mock import AsyncMock, patch
 
-from cogs.casino import Casino
-from utils.economy import SYMBOLS, payout
+from lounge.discord.commands.casino import Casino
+from lounge.games.slots import SYMBOLS, payout
 
 
 class SlotTests(unittest.IsolatedAsyncioTestCase):
@@ -19,7 +19,7 @@ class SlotTests(unittest.IsolatedAsyncioTestCase):
     async def test_repeat_owner_and_cooldown(self):
         casino = Casino(None)
         i = NS(guild_id=1, id=22, user=NS(id=2), response=AsyncMock(), followup=AsyncMock())
-        with patch("cogs.casino.settle", return_value=15) as settle:
+        with patch("lounge.discord.commands.casino.settle", return_value=dict(bet=10, balance_after=15, reels='["a","b","b"]', multiplier=2)) as settle:
             await casino.spin(i, 10)
             button = i.followup.send.call_args.kwargs["view"].children[0]
             await button.callback(i)

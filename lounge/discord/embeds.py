@@ -1,5 +1,5 @@
 import nextcord
-from utils import GAME_NAMES
+from lounge.settings import GAME_NAMES
 
 GOLD = 0xC5A028
 DARK_RED = 0x8B0000
@@ -51,6 +51,9 @@ def lobby_embed(
     elif game_type == "bunker":
         hint = "\n*Режим 4–16 игроков.*"
 
+    if game_type in ("bunker", "custom"):
+        hint += "\nТолько сбор участников. Игру проводит ведущий."
+
     embed = base_embed(
         title=f"{icon} Лобби: {label}",
         description=(
@@ -79,7 +82,6 @@ def info_embed(title: str, text: str, guild_name: str = "Lounge") -> nextcord.Em
     return base_embed(title=title, description=text, color=BLUE, guild_name=guild_name)
 
 
-# ─── Ночные эмбеды (ЛС) ───────────────────────────────
 def night_mafia_embed(day: int, targets: list[str], mates: list[str]) -> nextcord.Embed:
     embed = nextcord.Embed(
         title=f"🌙 Ночь {day} — Мафия",
@@ -152,7 +154,6 @@ def morning_embed(day: int, victim_name: str | None, saved: bool, guild_name: st
     ).set_footer(text=footer_text(guild_name))
 
 
-# ─── Дневные эмбеды ──────────────────────────────────
 def day_embed(
     day: int,
     alive_mentions: list[str],
@@ -255,3 +256,18 @@ def lobby_timeout_embed(guild_name: str = "Lounge") -> nextcord.Embed:
         description="Прошло 15 минут бездействия. Лобби автоматически закрыто.",
         color=GREY,
     ).set_footer(text=footer_text(guild_name))
+
+
+async def send_banner(interaction, embed, filename, **kwargs):
+    from lounge.settings import ROOT
+    path = ROOT / "assets" / filename
+    guild = interaction.guild
+    channel = getattr(interaction, "channel", None)
+    if not kwargs.get("ephemeral") and guild and getattr(guild, "me", None) and channel and path.is_file():
+        if channel.permissions_for(guild.me).attach_files:
+            embed.set_image(url=f"attachment://{filename}")
+            try:
+                return await interaction.response.send_message(embed=embed, file=nextcord.File(path), **kwargs)
+            except (nextcord.Forbidden, OSError):
+                embed.set_image(url=None)
+    return await interaction.response.send_message(embed=embed, **kwargs)

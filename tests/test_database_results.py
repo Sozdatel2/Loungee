@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from database import db
+from lounge.storage import db
 
 
 class ResultTests(unittest.IsolatedAsyncioTestCase):
@@ -15,7 +15,7 @@ class ResultTests(unittest.IsolatedAsyncioTestCase):
         self.path = str(Path(self.temp.name) / 'lounge.db')
         self.binding = patch.object(db, 'DB_PATH', self.path)
         self.binding.start()
-        await db.init_db()
+        await db.init_db(create=True, path=db.DB_PATH)
         await db.ensure_player(1, 10, 'winner')
         await db.ensure_player(1, 20, 'other')
         self.result = dict(game_id='unique-game', guild_id=1, game_type='mafia_lite',
@@ -82,8 +82,8 @@ class ResultTests(unittest.IsolatedAsyncioTestCase):
                 started_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, finished_at TIMESTAMP)''')
             connection.execute("INSERT INTO games (guild_id, game_type) VALUES (1, 'old')")
             connection.execute("INSERT INTO games (guild_id, game_type) VALUES (1, 'old')")
-        await db.init_db()
-        await db.init_db()
+        await db.init_db(create=True, path=db.DB_PATH)
+        await db.init_db(create=True, path=db.DB_PATH)
         self.assertTrue(await db.record_game_result(**self.result))
         self.assertEqual(self.count_games(), 3)
 

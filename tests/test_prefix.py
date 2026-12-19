@@ -4,19 +4,19 @@ from unittest.mock import AsyncMock, Mock, patch
 import nextcord
 from nextcord.ext import commands
 
-from main import Lounge
-from utils.prefix import PrefixInteraction
-from database.manager import game_manager
+from lounge.app import Lounge
+from lounge.discord.prefix import PrefixInteraction
+from lounge.services.manager import game_manager
 
 
 class PrefixTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.bot = Lounge()
         self.bot._connection.user = SimpleNamespace(id=999)
-        from cogs.lobby import Lobby
-        from cogs.games import Games
-        from cogs.mafia import Mafia
-        from cogs.developer import Developer
+        from lounge.discord.commands.general import Lobby
+        from lounge.discord.commands.games import Games
+        from lounge.discord.commands.mafia import Mafia
+        from lounge.discord.commands.developer import Developer
         for cog in (Lobby, Games, Mafia, Developer):
             self.bot.add_cog(cog(self.bot))
         self.author = SimpleNamespace(id=111111111111111111, bot=False,
@@ -63,7 +63,7 @@ class PrefixTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_optional_profile_argument_defaults_to_self(self):
         ctx = await self.context('L.profile')
-        with patch('cogs.lobby.get_player', new=AsyncMock(return_value=None)) as lookup:
+        with patch('lounge.storage.db.profile', new=AsyncMock(return_value=None)) as lookup:
             await ctx.command.invoke(ctx)
         lookup.assert_awaited_once_with(1, self.author.id)
         self.assertIn('Tester', ctx.send.call_args.kwargs['embed'].title)
@@ -129,7 +129,7 @@ class PrefixTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(ctx.send.call_args.args[0], '7')
 
     async def test_reload_removes_old_prefix_wrappers(self):
-        from cogs.lobby import Lobby
+        from lounge.discord.commands.general import Lobby
         self.bot.remove_cog('Lobby')
         self.bot.add_cog(Lobby(self.bot))
         ctx = await self.context('L.help')
@@ -137,7 +137,7 @@ class PrefixTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('Справочник', ctx.send.call_args.kwargs['embed'].title)
 
     async def test_prefix_is_blocked_until_initialization(self):
-        import main
+        import lounge.app as main
         self.bot.add_check(main.prefix_ready)
         ctx = await self.context('L.lounge')
         with patch.object(main, '_initialized', False):

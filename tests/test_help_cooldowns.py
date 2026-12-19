@@ -2,9 +2,9 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 from nextcord.ext import commands
-from cogs.lobby import Lobby
-from main import Lounge
-from utils.cooldowns import UserCooldown
+from lounge.discord.commands.general import Lobby
+from lounge.app import Lounge
+from lounge.discord.cooldowns import UserCooldown
 from test_mafia import interaction
 import test_prefix as prefix_cases
 

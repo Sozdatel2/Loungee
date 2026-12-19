@@ -3,8 +3,8 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
-from cogs.games import Games
-from database.manager import game_manager
+from lounge.discord.commands.games import Games
+from lounge.services.manager import game_manager
 from test_mafia import interaction
 from test_stability import http_error
 
@@ -30,7 +30,7 @@ class LobbyCleanupTests(unittest.IsolatedAsyncioTestCase):
         i = self.request()
         i.response.send_message.side_effect = http_error()
         i.delete_original_message.side_effect = http_error()
-        with self.assertLogs('cogs.games', level='ERROR'):
+        with self.assertLogs('lounge.discord.commands.games', level='ERROR'):
             with self.assertRaises(type(http_error())):
                 await Games.game_start.callback(self.command(), i, 'mafia_lite')
         self.assertFalse(game_manager.has_active(2))
@@ -38,7 +38,7 @@ class LobbyCleanupTests(unittest.IsolatedAsyncioTestCase):
     async def test_original_message_lookup_failure_releases_channel(self):
         i = self.request()
         i.original_message.side_effect = http_error()
-        with self.assertLogs('cogs.games', level='ERROR'):
+        with self.assertLogs('lounge.discord.commands.games', level='ERROR'):
             with self.assertRaises(type(http_error())):
                 await Games.game_start.callback(self.command(), i, 'mafia_lite')
         self.assertFalse(game_manager.has_active(2))

@@ -1,5 +1,5 @@
 from typing import Dict, Optional
-from database.models import Game
+from lounge.services.models import Game
 
 class GameManager:
     """Хранит активные игры по channel_id. In-memory."""
@@ -17,6 +17,7 @@ class GameManager:
         channel_id: int,
         host_id: int,
     ) -> Game:
+        self.remove(channel_id)
         game = Game(
             game_type=game_type,
             guild_id=guild_id,
@@ -28,7 +29,10 @@ class GameManager:
         return game
 
     def remove(self, channel_id: int) -> bool:
-        return self._games.pop(channel_id, None) is not None
+        game = self._games.pop(channel_id, None)
+        if game and game.view:
+            game.view.stop()
+        return game is not None
 
     def list_active(self, guild_id: Optional[int] = None) -> list[Game]:
         games = list(self._games.values())

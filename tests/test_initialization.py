@@ -3,14 +3,16 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
-import main
+import lounge.app as main
 from test_mafia import interaction, game
-from cogs.mafia import DayView, Mafia
+from lounge.discord.commands.mafia import DayView, Mafia
 
 
 class InitializationTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
-        self.bot = SimpleNamespace(extensions={}, sync_application_commands=AsyncMock(),
+        self.bot = SimpleNamespace(extensions={}, add_all_application_commands=Mock(),
+                                   get_application_commands=lambda **kw: [SimpleNamespace(name=n) for n in main.EXPECTED],
+                                   all_commands=main.EXPECTED, sync_application_commands=AsyncMock(),
                                    close=AsyncMock(), change_presence=AsyncMock(),
                                    user=SimpleNamespace(id=1), guilds=[])
         def load(extension):
@@ -18,6 +20,7 @@ class InitializationTests(unittest.IsolatedAsyncioTestCase):
         self.bot.load_extension = Mock(side_effect=load)
         for binding in (patch.object(main, 'bot', self.bot),
                         patch.object(main, '_initialized', False),
+                        patch.object(main, '_prepared', False), patch.object(main, '_recovered', True),
                         patch.object(main, '_initialization_lock', asyncio.Lock()),
                         patch.object(main, 'init_db', new=AsyncMock())):
             binding.start()
@@ -43,7 +46,7 @@ class InitializationTests(unittest.IsolatedAsyncioTestCase):
     async def test_extension_failure_does_not_mark_ready_and_can_retry(self):
         original = self.bot.load_extension.side_effect
         def fail(extension):
-            if extension == 'cogs.games':
+            if extension == 'lounge.discord.commands.games':
                 raise RuntimeError('extension')
             original(extension)
         self.bot.load_extension.side_effect = fail
@@ -54,8 +57,8 @@ class InitializationTests(unittest.IsolatedAsyncioTestCase):
         self.bot.load_extension.side_effect = original
         await main.initialize_bot()
         self.assertTrue(main._initialized)
-        self.assertEqual(set(self.bot.extensions), {'cogs.lobby', 'cogs.games', 'cogs.mafia', 'cogs.developer', 'cogs.casino', 'cogs.deck_of_fates'})
-        self.assertEqual(self.bot.load_extension.call_args_list.count((('cogs.lobby',),)), 1)
+        self.assertEqual(set(self.bot.extensions), {'lounge.discord.commands.general', 'lounge.discord.commands.games', 'lounge.discord.commands.mafia', 'lounge.discord.commands.developer', 'lounge.discord.commands.casino', 'lounge.discord.commands.deck_of_fates'})
+        self.assertEqual(self.bot.load_extension.call_args_list.count((('lounge.discord.commands.general',),)), 1)
 
     async def test_sync_failure_closes_bot_and_never_marks_ready(self):
         self.bot.sync_application_commands.side_effect = RuntimeError('sync')

@@ -4,22 +4,22 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from database import db
-from utils.economy import settle
+from lounge.storage import db
+from lounge.services.economy import settle
 
 
 class BalanceTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         tmp = self.enterContext(tempfile.TemporaryDirectory())
         self.enterContext(patch.object(db, "DB_PATH", tmp + "/test.db"))
-        await db.init_db()
+        await db.init_db(create=True, path=db.DB_PATH)
         await db.ensure_player(1, 2, "player")
         await db.add_chips(1, 2, 10)
 
     async def test_concurrent_losses(self):
         results = await asyncio.gather(*(settle(1, 2, 10, "abc", n) for n in range(3)),
                                        return_exceptions=True)
-        self.assertEqual(results.count(0), 1)
+        self.assertEqual(sum(not isinstance(r, Exception) and r["balance_after"] == 0 for r in results), 1)
         self.assertEqual(sum(isinstance(r, ValueError) for r in results), 2)
         self.assertEqual((await db.get_player(1, 2))[-1], 0)
 
@@ -29,10 +29,9 @@ class BalanceTests(unittest.IsolatedAsyncioTestCase):
                 await settle(1, 2, bet, "aaa", 1)
 
     async def test_duplicate_rollback_and_migration(self):
-        self.assertEqual(await settle(1, 2, 10, "aaa", 1), 80)
-        with self.assertRaises(sqlite3.IntegrityError):
-            await settle(1, 2, 10, "aaa", 1)
-        await db.init_db()
+        self.assertEqual((await settle(1, 2, 10, "aaa", 1))["balance_after"], 80)
+        self.assertEqual((await settle(1, 2, 10, "abc", 1))["balance_after"], 80)
+        await db.init_db(create=True, path=db.DB_PATH)
         self.assertEqual((await db.get_player(1, 2))[-1], 80)
         with sqlite3.connect(db.DB_PATH) as con:
             self.assertEqual(con.execute("SELECT amount,balance_after FROM transactions ORDER BY id").fetchall(),

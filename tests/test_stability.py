@@ -4,9 +4,9 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import nextcord
-from cogs.games import Games, LobbyView
-from cogs.mafia import Mafia, DayView, NightActionView, VoteView
-from database.manager import game_manager
+from lounge.discord.commands.games import Games, LobbyView
+from lounge.discord.commands.mafia import Mafia, DayView, NightActionView, VoteView
+from lounge.services.manager import game_manager
 from test_mafia import game, interaction
 
 
@@ -111,11 +111,11 @@ class StabilityTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_lobby_buttons_removed_even_when_launch_fails(self):
         lobby, view = self.lobby()
-        mafia = SimpleNamespace(start_game=AsyncMock(side_effect=RuntimeError('test')),
+        mafia = SimpleNamespace(start_game=AsyncMock(side_effect=RuntimeError('test')), has_active_game=lambda cid: False,
                                 cancel_game=lambda cid: None)
         view._bot = SimpleNamespace(get_cog=lambda name: mafia)
         i = self.click(view, 'start')
-        with self.assertLogs('cogs.games', level='ERROR'):
+        with self.assertLogs('lounge.discord.commands.games', level='ERROR'):
             with self.assertRaises(RuntimeError):
                 await view.start.callback(i)
         self.assertFalse(game_manager.has_active(2))
@@ -141,7 +141,7 @@ class StabilityTests(unittest.IsolatedAsyncioTestCase):
                 g._night_tasks.append(timers[0])
                 g._day_tasks.append(timers[1])
                 g._vote_tasks.append(timers[2])
-                with self.assertLogs('cogs.mafia', level='ERROR'):
+                with self.assertLogs('lounge.discord.commands.mafia', level='ERROR'):
                     await getattr(cog, method)(g)
                 await asyncio.sleep(0)
                 self.assertFalse(cog.has_active_game(2))
@@ -159,7 +159,7 @@ class StabilityTests(unittest.IsolatedAsyncioTestCase):
         async def timer():
             g._night_tasks.append(asyncio.current_task())
             await cog.resolve_night(g)
-        with self.assertLogs('cogs.mafia', level='ERROR'):
+        with self.assertLogs('lounge.discord.commands.mafia', level='ERROR'):
             await asyncio.create_task(timer())
         self.assertEqual(g.channel.send.await_count, 2)
         self.assertFalse(cog.has_active_game(2))
@@ -169,8 +169,8 @@ class StabilityTests(unittest.IsolatedAsyncioTestCase):
         g.channel = channel()
         cog = Mafia(None)
         cog.games[2] = g
-        with patch('cogs.mafia.record_game_result', new=AsyncMock(side_effect=RuntimeError('db'))):
-            with self.assertLogs('cogs.mafia', level='ERROR'):
+        with patch('lounge.discord.commands.mafia.record_game_result', new=AsyncMock(side_effect=RuntimeError('db'))):
+            with self.assertLogs('lounge.discord.commands.mafia', level='ERROR'):
                 await cog.end_game(g, 'mafia')
         self.assertEqual(g.phase, 'ended')
         self.assertFalse(cog.has_active_game(2))
@@ -183,7 +183,7 @@ class StabilityTests(unittest.IsolatedAsyncioTestCase):
         i.channel_id, i.guild_id, i.channel = 2, 1, channel()
         i.guild = SimpleNamespace(get_member=lambda uid: None)
         cog = Mafia(None)
-        with patch('cogs.mafia.ensure_player', new=AsyncMock(side_effect=RuntimeError('db'))):
-            with self.assertLogs('cogs.mafia', level='ERROR'):
+        with patch('lounge.discord.commands.mafia.ensure_players', new=AsyncMock(side_effect=RuntimeError('db'))):
+            with self.assertLogs('lounge.discord.commands.mafia', level='ERROR'):
                 await cog.start_game(i, 'lite', [1, 2, 3, 4])
         self.assertFalse(cog.has_active_game(2))

@@ -3,8 +3,8 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
-from cogs.mafia import Mafia, MafiaGame, NightActionView, VoteView, DayView
-from cogs.lobby import Lobby
+from lounge.discord.commands.mafia import Mafia, MafiaGame, NightActionView, VoteView, DayView
+from lounge.discord.commands.general import Lobby
 
 
 def game():
@@ -108,7 +108,7 @@ class MafiaTests(unittest.IsolatedAsyncioTestCase):
         g.cog = cog
         g.phase = 'day'
         g.channel = SimpleNamespace(guild=SimpleNamespace(name='test', get_member=lambda uid: None), send=AsyncMock())
-        with patch('cogs.mafia.VOTE_DURATION', 1000):
+        with patch('lounge.discord.commands.mafia.VOTE_DURATION', 1000):
             await asyncio.gather(cog.start_vote(g), cog.start_vote(g))
         self.assertEqual(g.channel.send.await_count, 1)
         self.assertEqual(len(g._vote_tasks), 1)
@@ -127,10 +127,10 @@ class MafiaTests(unittest.IsolatedAsyncioTestCase):
         g = game()
         cog = Mafia(None)
         cog.games[g.channel_id] = g
-        lobby = Lobby(SimpleNamespace(get_cog=lambda name: cog))
+        lobby = Lobby(SimpleNamespace(get_cog=lambda name: cog if name == "Mafia" else None, get_guild=lambda gid: i.guild))
         i = interaction(1, g.game_id)
         i.guild_id = 1
-        i.guild = SimpleNamespace(name='test')
+        i.guild = SimpleNamespace(name="test", id=1, get_member=lambda uid: i.user, get_channel_or_thread=lambda cid: SimpleNamespace(guild=i.guild, permissions_for=lambda member: SimpleNamespace(view_channel=True)))
         await Lobby.active.callback(lobby, i)
         embed = i.response.send_message.call_args.kwargs['embed']
         self.assertIn('Мафия Full', embed.description)
@@ -147,7 +147,7 @@ class MafiaTests(unittest.IsolatedAsyncioTestCase):
         i.guild = SimpleNamespace(get_member=lambda uid: member)
         i.channel = SimpleNamespace(send=AsyncMock())
         cog = Mafia(None)
-        with patch('cogs.mafia.ensure_player', new=AsyncMock()):
+        with patch('lounge.discord.commands.mafia.ensure_players', new=AsyncMock()):
             await cog.start_game(i, 'lite', [1, 2, 3, 4])
         self.assertFalse(cog.has_active_game(2))
         self.assertIn('Партия отменена', i.channel.send.call_args.args[0])
@@ -207,7 +207,7 @@ class MafiaTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(cog.cancel_game(2))
 
     async def test_cancel_command_only_allows_host(self):
-        from cogs.games import Games
+        from lounge.discord.commands.games import Games
         g = game()
         cog = Mafia(None)
         g.cog = cog

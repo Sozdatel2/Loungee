@@ -4,10 +4,10 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
 import nextcord
-from cogs.developer import Developer
-from cogs.games import Games
-from cogs.lobby import Lobby
-from database.manager import game_manager
+from lounge.discord.commands.developer import Developer
+from lounge.discord.commands.games import Games
+from lounge.discord.commands.general import Lobby
+from lounge.services.manager import game_manager
 from test_mafia import game, interaction
 from test_stability import http_error
 
@@ -47,7 +47,7 @@ class DeveloperTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_owner_lookup_failure_denies_access(self):
         self.bot.is_owner.side_effect = http_error()
-        with self.assertLogs('cogs.developer', level='WARNING'):
+        with self.assertLogs('lounge.discord.commands.developer', level='WARNING'):
             await Developer.servers.callback(self.cog, request(), 1)
         self.bot.get_guild.assert_not_called()
 
@@ -135,7 +135,7 @@ class TransferTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn('ephemeral', i.response.send_message.call_args.kwargs)
 
     async def test_transfer_updates_live_mafia_and_existing_buttons(self):
-        from cogs.mafia import DayView, Mafia
+        from lounge.discord.commands.mafia import DayView, Mafia
         g = game()
         g.phase = 'day'
         mafia = Mafia(None)

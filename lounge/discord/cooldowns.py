@@ -2,8 +2,8 @@
 import time
 from collections import OrderedDict
 import nextcord
-from config import COMMAND_SECONDS
-from utils.embeds import ORANGE, footer_text
+from lounge.settings import COMMAND_SECONDS
+from lounge.discord.embeds import ORANGE, footer_text
 
 class UserCooldown:
     def __init__(self, seconds=COMMAND_SECONDS, clock=time.monotonic):
@@ -29,7 +29,6 @@ class UserCooldown:
         if context is not None:
             context._lounge_response_sent = True
 
-        # Отправляем сообщение один раз за окно кулдауна
         if context is None or not notified:
             self.entries[key] = (expires, True)
 

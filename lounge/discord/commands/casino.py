@@ -1,3 +1,4 @@
+import json
 import secrets
 import logging
 import sqlite3
@@ -5,10 +6,12 @@ import sqlite3
 import nextcord
 from nextcord.ext import commands
 
-from config import MIN_BET, MAX_BET, SLOT_SECONDS
-from utils.cooldowns import UserCooldown
-from utils.economy import SYMBOLS, payout, settle
-from utils.embeds import GOLD, footer_text
+from lounge.discord.views import GUILD
+from lounge.settings import MIN_BET, MAX_BET, SLOT_SECONDS
+from lounge.discord.cooldowns import UserCooldown
+from lounge.services.economy import settle
+from lounge.games.slots import SYMBOLS
+from lounge.discord.embeds import GOLD, footer_text
 
 
 class Repeat(nextcord.ui.View):
@@ -29,7 +32,7 @@ class Casino(commands.Cog):
         self.bot = bot
         self.cooldown = UserCooldown(SLOT_SECONDS)
 
-    @nextcord.slash_command(name="slots", description="Крутить барабаны (Слоты)")
+    @nextcord.slash_command(name="slots", contexts=GUILD, description="Крутить барабаны (Слоты)")
     async def slots(self, interaction: nextcord.Interaction,
                     bet: int = nextcord.SlashOption(description="Ставка в фишках", default=10,
                                                    min_value=MIN_BET, max_value=MAX_BET)):
@@ -45,13 +48,15 @@ class Casino(commands.Cog):
         event = getattr(interaction, "id", None) or interaction.message.id
         await interaction.response.defer()
         try:
-            balance = await settle(interaction.guild_id, player, bet, reels, event)
+            receipt = await settle(interaction.guild_id, player, bet, reels, event)
         except ValueError as exc:
             return await interaction.followup.send(str(exc), ephemeral=True)
-        except sqlite3.Error:
+        except (sqlite3.Error, TimeoutError):
             logging.exception("Ошибка расчёта ставки %s", event)
             return await interaction.followup.send("Расчёт не подтверждён. Проверьте /profile.", ephemeral=True)
-        gross = bet * payout(reels)
+        bet, balance = receipt["bet"], receipt["balance_after"]
+        reels = json.loads(receipt["reels"])
+        gross = bet * receipt["multiplier"]
         embed = nextcord.Embed(title="🎰 Джентльменское казино", color=GOLD,
             description=f"<@{player}> • {' | '.join(reels)}\nСтавка **{bet}** · Выплата **{gross}**")
         embed.add_field(name="Итог", value=f"{gross - bet:+} фишек")

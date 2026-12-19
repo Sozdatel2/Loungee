@@ -3,11 +3,11 @@ import unittest
 from types import SimpleNamespace as NS
 from unittest.mock import AsyncMock
 
-from cogs.deck_of_fates import DeckOfFates, Rematch
+from lounge.discord.commands.deck_of_fates import DeckOfFates, Rematch
 
 
 def request(uid, guild=1, admin=False):
-    return NS(user=NS(id=uid, guild_permissions=NS(administrator=admin)), guild_id=guild,
+    return NS(user=NS(id=uid, guild_permissions=NS(administrator=admin)), guild_id=guild, channel_id=2,
               response=AsyncMock(), followup=AsyncMock(), edit_original_message=AsyncMock(),
               original_message=AsyncMock(return_value=NS(id=55, edit=AsyncMock())))
 
@@ -49,10 +49,10 @@ class DeckTests(unittest.IsolatedAsyncioTestCase):
         old = game.view
         for n in range(10):
             uid = game.turn
-            card = game.hands[uid][0]["id"]
+            card = game.state.hand(uid)[0].id
             if n == 2:
                 await self.cog.action(old, request(uid), "play", card, "past")
-                self.assertEqual(len(game.hands[uid]), 4)
+                self.assertEqual(len(game.state.hand(uid)), 4)
             await self.cog.action(game.view, request(uid), "play", card, "present")
         self.assertFalse(self.cog.games)
         view = game.message.edit.call_args.kwargs["view"]
@@ -70,13 +70,16 @@ class DeckTests(unittest.IsolatedAsyncioTestCase):
         i = request(1)
         await self.game.view.children[0].callback(i)
         hand = i.response.send_message.call_args.kwargs["view"]
-        i.data = {"values": [self.game.hands[1][0]["id"]]}
+        i.data = {"values": [self.game.state.hand(1)[0].id]}
         await hand.children[0].callback(i)
         rows = i.response.edit_message.call_args.kwargs["view"]
         i.data = {"values": ["future"]}
         await rows.children[0].callback(i)
-        self.assertEqual(len(self.game.boards[1]["future"]), 1)
-        await self.game.view.children[1].callback(request(2))
+        self.assertEqual(len(self.game.state.boards[0].future), 1)
+        i = request(2)
+        await self.game.view.children[1].callback(i)
+        self.assertTrue(self.cog.games)
+        await i.response.send_message.call_args.kwargs["view"].children[0].callback(i)
         self.assertFalse(self.cog.games)
 
     async def test_declined_invitation_releases_sender(self):
